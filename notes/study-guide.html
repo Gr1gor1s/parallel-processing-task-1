@@ -1,0 +1,456 @@
+<title>t-SNE Homework Study Guide</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column with a lesson index on top; each lesson is a numbered section because the order is the learning order. */
+:root{
+  --bg:#f7f8fa; --surface:#ffffff; --fg:#1b2230; --muted:#5a6476; --line:#dde2ea;
+  --accent:#2f6fde; --accent-soft:#e4edfc; --warm:#d4612f; --warm-soft:#fbe9e1; --good:#1d8a5f; --good-soft:#dcf3e9; --violet:#6a5bd6;
+  --code-bg:#eef1f6;
+  --f-display:"Space Grotesk",system-ui,sans-serif; --f-body:"Inter",system-ui,sans-serif; --f-mono:"JetBrains Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#12161d; --surface:#1a2029; --fg:#e6e9ef; --muted:#9aa4b5; --line:#2c3441;
+  --accent:#6f9ef0; --accent-soft:#1f2e49; --warm:#ec8a5f; --warm-soft:#3a251c; --good:#4cc390; --good-soft:#173328; --violet:#9b8ff0;
+  --code-bg:#202733; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#12161d; --surface:#1a2029; --fg:#e6e9ef; --muted:#9aa4b5; --line:#2c3441;
+  --accent:#6f9ef0; --accent-soft:#1f2e49; --warm:#ec8a5f; --warm-soft:#3a251c; --good:#4cc390; --good-soft:#173328; --violet:#9b8ff0;
+  --code-bg:#202733; color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:16px;line-height:1.65}
+.wrap{max-width:760px;margin:0 auto;padding-block:2.5rem 4rem;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:2.5rem}
+h1,h2,h3{font-family:var(--f-display);text-wrap:balance;line-height:1.2;margin:0}
+h1{font-size:2.1rem;font-weight:600}
+h2{font-size:1.5rem;font-weight:600;display:flex;gap:.6rem;align-items:baseline}
+h2 .n{font-family:var(--f-mono);font-size:.95rem;color:var(--accent);font-weight:500}
+h3{font-size:1.1rem;font-weight:600;margin-top:.5rem}
+p,li{max-width:68ch}
+p{margin:0}
+section{display:flex;flex-direction:column;gap:1rem;min-width:0}
+.lede{color:var(--muted);font-size:1.05rem}
+.meta{font-family:var(--f-mono);font-size:.8rem;color:var(--muted);letter-spacing:.02em}
+nav ol{margin:0;padding-left:1.4rem;columns:2;column-gap:2rem}
+nav a{color:var(--accent);text-decoration:none}
+nav a:hover{text-decoration:underline}
+code{font-family:var(--f-mono);font-size:.88em;background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+pre{font-family:var(--f-mono);font-size:.85rem;background:var(--code-bg);padding:.9rem 1rem;border-radius:8px;overflow-x:auto;margin:0;line-height:1.55}
+pre code{background:none;padding:0}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;font-size:.92rem;font-variant-numeric:tabular-nums;min-width:100%}
+th,td{text-align:left;padding:.45rem .7rem;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--muted);font-size:.8rem;letter-spacing:.04em;text-transform:uppercase}
+.math{font-family:"Cambria Math","STIX Two Math","Times New Roman",serif;font-size:1.15rem;text-align:center;padding:.6rem;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow-x:auto}
+.math i{font-style:italic}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:1rem;display:flex;flex-direction:column;gap:.8rem;min-width:0}
+.key{background:var(--accent-soft);border-radius:8px;padding:.8rem 1rem}
+.line{display:grid;grid-template-columns:minmax(0,1fr);gap:.4rem;border-left:3px solid var(--accent);padding-left:.9rem}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6rem}
+.stat{background:var(--bg);border-radius:8px;padding:.6rem .8rem}
+.stat .l{font-size:.78rem;color:var(--muted)}
+.stat .v{font-family:var(--f-mono);font-size:1.3rem;font-weight:500}
+.row{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+button{font:inherit;font-size:.9rem;background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:.4rem .9rem;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[type=range]{flex:1;min-width:140px;accent-color:var(--accent)}
+.log{font-family:var(--f-mono);font-size:.8rem;color:var(--muted);line-height:1.6;min-height:1.6em}
+svg text{fill:var(--fg);font-family:var(--f-body);font-size:12px}
+svg .sm{fill:var(--muted)}
+svg .b{font-weight:600;font-size:13px}
+svg .cell{fill:transparent;stroke:var(--line)}
+svg .cell.hl{fill:var(--accent-soft);stroke:var(--accent)}
+svg .edge{stroke:var(--muted);stroke-width:1.5}
+svg .edge.on{stroke:var(--accent);stroke-width:3}
+svg .nd{fill:var(--surface);stroke:var(--fg);stroke-width:1;cursor:pointer}
+svg .nd.on{fill:var(--accent-soft);stroke:var(--accent);stroke-width:2}
+.svgbox{overflow-x:auto}
+details{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.6rem .9rem}
+summary{cursor:pointer;font-weight:500}
+details p{margin-top:.5rem}
+.status{font-size:.9rem}
+@media (max-width:560px){nav ol{columns:1}h1{font-size:1.7rem}}
+</style>
+
+<div class="wrap">
+
+<header style="display:flex;flex-direction:column;gap:.7rem">
+  <div class="meta">PARALLEL &amp; DISTRIBUTED SYSTEMS · HOMEWORK 1 · DUE MON NOV 30, 23:59</div>
+  <h1>t-SNE homework study guide</h1>
+  <p class="lede">Everything we covered so far, slowly: what the program computes, how a graph is stored, what entropy means, and how β is found, down to each line of <code>row_conditional</code>.</p>
+</header>
+
+<nav aria-label="Lessons">
+  <ol>
+    <li><a href="#big-picture">The big picture</a></li>
+    <li><a href="#files">The files and how the program runs</a></li>
+    <li><a href="#graph">What a graph is</a></li>
+    <li><a href="#csc">CSC: storing only the filled boxes</a></li>
+    <li><a href="#probabilities">From weights to probabilities</a></li>
+    <li><a href="#entropy">Entropy</a></li>
+    <li><a href="#bisection">Finding β: the two fences</a></li>
+    <li><a href="#shortcut">The H shortcut formula</a></li>
+    <li><a href="#line-by-line">row_conditional line by line</a></li>
+    <li><a href="#reading">Where to start reading</a></li>
+    <li><a href="#laptop">Working from the laptop</a></li>
+    <li><a href="#check">Check yourself</a></li>
+  </ol>
+</nav>
+
+<section id="big-picture">
+  <h2><span class="n">01</span>The big picture</h2>
+  <p>You have a graph: dots (nodes) joined by lines (edges), for example Amazon products where a line means "bought together". t-SNE gives every node a position (x, y) so that connected nodes end up close together. To know which way to move each point it needs the <b>gradient</b>, an arrow per point. The homework computes that arrow once, at given positions <code>Y0</code>, and fast.</p>
+  <p>The arrow is made of two forces:</p>
+  <ul>
+    <li><b>Attraction</b> F<sup>attr</sup>: each point is pulled toward its neighbors, like a spring along each edge. Only edges count, so it's cheap.</li>
+    <li><b>Repulsion</b> F<sup>rep</sup>: each point is pushed away from every other point, like repelling magnets. Every pair counts, about 250 billion pairs for 500,000 points, so we use a quadtree and Barnes–Hut.</li>
+  </ul>
+  <div class="math">gradient<sub><i>i</i></sub> = 4 · ( F<sup>attr</sup><sub><i>i</i></sub> − F<sup>rep</sup><sub><i>i</i></sub> )</div>
+  <p>The four steps: <b>1.</b> compute P from the graph (β by bisection, then symmetrize). <b>2.</b> attraction (sparse × dense product). <b>3.</b> repulsion (build quadtree, centers of mass, Barnes–Hut walk). <b>4.</b> combine.</p>
+</section>
+
+<section id="files">
+  <h2><span class="n">02</span>The files and how the program runs</h2>
+  <p>All code lives in the repo <code>~/parallel-processing-task-1</code>.</p>
+  <div class="tbl"><table>
+    <tr><th>File</th><th>What it is</th></tr>
+    <tr><td><code>src/main.c</code></td><td>The "boss": reads the data, runs each step with a stopwatch, compares with the teachers' answers, saves results.</td></tr>
+    <tr><td><code>src/tsne.h</code></td><td>The list of step functions every version must provide.</td></tr>
+    <tr><td><code>src/kernels.h</code></td><td>The math, written for one node or one point at a time.</td></tr>
+    <tr><td><code>src/tsne_seq.c</code></td><td>The sequential version: "for every node, call the math".</td></tr>
+    <tr><td><code>Makefile</code></td><td>Build recipe. <code>make</code> creates <code>bin/tsne_seq</code>.</td></tr>
+  </table></div>
+  <p class="key">The parallel versions (OpenMP, Pthreads, OpenCilk) will only replace <code>tsne_seq.c</code>. The math in <code>kernels.h</code> stays shared, so all four give the same answers. Say this in class.</p>
+  <p>Running <code>./bin/tsne_seq data/k49_norm_10NN</code> does: read files → step 1 (P) → step 2 (attraction) → step 3 (tree build, centers of mass, walk) → step 4 (gradient) → compare with reference → save to <code>results/</code>.</p>
+  <h3>First results (sequential, leaf capacity m = 16)</h3>
+  <div class="tbl"><table>
+    <tr><th>Graph</th><th>β error</th><th>F<sup>attr</sup> error</th><th>F<sup>rep</sup> error</th><th>Z error</th><th>Time</th></tr>
+    <tr><td>k49_norm_10NN</td><td>1.2e-4</td><td>1.3e-5</td><td>9.1e-3</td><td>5.0e-3</td><td>0.22 s</td></tr>
+    <tr><td>com-Amazon</td><td>0</td><td>2e-15</td><td>8.1e-3</td><td>4.8e-3</td><td>1.39 s</td></tr>
+    <tr><td>coPapersDBLP</td><td>0</td><td>2e-15</td><td>5.6e-3</td><td>3.6e-3</td><td>3.78 s</td></tr>
+  </table></div>
+  <p>All within what the README asks. On k49 Barnes–Hut was about 29× faster than the direct O(n²) sum.</p>
+</section>
+
+<section id="graph">
+  <h2><span class="n">03</span>What a graph is</h2>
+  <ul>
+    <li><b>Nodes</b> (vertices): the dots, numbered 0, 1, 2, …</li>
+    <li><b>Edges</b>: the lines. An edge between 0 and 1 means "0 and 1 are related".</li>
+    <li><b>Weight</b>: a number on each edge; bigger means more similar. k49 has real weights like 0.9 or 0.2; Amazon and DBLP have weight 1 everywhere.</li>
+    <li><b>Undirected</b>: edges go both ways, with the same weight.</li>
+    <li><b>Degree</b>: how many neighbors a node has.</li>
+  </ul>
+  <p>As a table: row <i>i</i>, column <i>j</i> holds the weight of edge <i>i</i>–<i>j</i>, or nothing. That's the <b>adjacency matrix W</b>. It's <b>symmetric</b> (W[i][j] = W[j][i]) and <b>sparse</b>: for DBLP the full table would have about 292 billion boxes (2.3 TB), and only 30 million are filled (0.01%). So we store only the filled boxes.</p>
+</section>
+
+<section id="csc">
+  <h2><span class="n">04</span>CSC: storing only the filled boxes</h2>
+  <div class="tbl"><table>
+    <tr><th>Array</th><th>Length</th><th>Holds</th></tr>
+    <tr><td><code>val</code></td><td>nnz</td><td>the weights, column by column</td></tr>
+    <tr><td><code>row</code></td><td>nnz</td><td>which row each weight is in, which is the neighbor</td></tr>
+    <tr><td><code>colptr</code></td><td>n + 1</td><td>where each column starts inside <code>val</code> and <code>row</code></td></tr>
+  </table></div>
+  <p>Column <i>i</i> is at positions <code>colptr[i]</code> … <code>colptr[i+1] − 1</code>. Because W is symmetric, column <i>i</i> is exactly the neighbor list of node <i>i</i>. Degree = <code>colptr[i+1] − colptr[i]</code>.</p>
+<pre><code>for (k = colptr[i]; k &lt; colptr[i+1]; k++) {
+    j = row[k];      // a neighbor of i
+    w = val[k];      // the weight of edge i–j
+}</code></pre>
+  <div class="panel">
+    <div class="meta">INTERACTIVE · CLICK A NODE OR A COLUMN HEADER</div>
+    <div class="svgbox"><svg id="csc" viewBox="0 0 680 470" width="100%" role="img" aria-label="A 5-node graph shown as a drawing, a matrix and CSC arrays"></svg></div>
+    <div id="cscinfo" class="log" style="font-size:.85rem"></div>
+  </div>
+  <p>Row numbers inside each column are <b>sorted</b> (0, 2, 3 for node 1). That lets the program find "is node <i>i</i> in node <i>j</i>'s list?" by <b>binary search</b>, like looking up a word in a dictionary. <code>colptr</code> has n + 1 entries; the last says where the last column ends, which is nnz.</p>
+</section>
+
+<section id="probabilities">
+  <h2><span class="n">05</span>From weights to probabilities</h2>
+  <p>For node <i>i</i>, p<sub>j|i</sub> means "how much node <i>i</i> listens to neighbor <i>j</i>". The probabilities add up to 1.</p>
+  <div class="math">p<sub><i>j</i>|<i>i</i></sub> = <i>w<sub>ij</sub></i><sup>β</sup> / Σ<sub><i>k</i></sub> <i>w<sub>ik</sub></i><sup>β</sup></div>
+  <p>Raise each weight to the power β, then divide by the total. β is a sharpness knob:</p>
+  <div class="tbl"><table>
+    <tr><th>β</th><th>0.9<sup>β</sup></th><th>0.3<sup>β</sup></th><th>Probabilities</th></tr>
+    <tr><td>0</td><td>1</td><td>1</td><td>0.50, 0.50 (equal)</td></tr>
+    <tr><td>1</td><td>0.9</td><td>0.3</td><td>0.75, 0.25</td></tr>
+    <tr><td>5</td><td>0.59</td><td>0.0024</td><td>0.996, 0.004 (the big one takes almost all)</td></tr>
+  </table></div>
+  <p><b>Divide by the biggest weight first:</b> the code uses (w/w<sub>max</sub>)<sup>β</sup>. The probabilities are the same, because the division cancels, but the biggest term is always exactly 1, so nothing can overflow.</p>
+</section>
+
+<section id="entropy">
+  <h2><span class="n">06</span>Entropy: how many neighbors am I really listening to?</h2>
+  <div class="math">H = − Σ<sub><i>j</i></sub> p<sub><i>j</i></sub> log p<sub><i>j</i></sub></div>
+  <div class="tbl"><table>
+    <tr><th>Probabilities</th><th>H</th><th>e<sup>H</sup> = effective neighbors</th></tr>
+    <tr><td>¼, ¼, ¼, ¼</td><td>log 4 ≈ 1.386</td><td>4</td></tr>
+    <tr><td>1, 0, 0, 0</td><td>0</td><td>1</td></tr>
+    <tr><td>0.7, 0.1, 0.1, 0.1</td><td>≈ 0.94</td><td>≈ 2.56</td></tr>
+  </table></div>
+  <p class="key"><b>e<sup>H</sup> is the effective number of neighbors.</b> The homework wants each node to listen to about u = 10, so we need H = log min(u, d). With 10 or fewer neighbors, the node listens to all of them equally (β = 0). If all weights are equal (Amazon, DBLP), β changes nothing, so β = 0 too.</p>
+</section>
+
+<section id="bisection">
+  <h2><span class="n">07</span>Finding β: the two fences</h2>
+  <p>There's no formula for the β that gives H = log 10, so we search. The answer is trapped between two fences:</p>
+  <ul>
+    <li><b>lo</b>: a β already tested and found <b>too small</b> (H too big, more than 10 neighbors). The answer is above it. Starts at <b>0</b>: at β = 0, e<sup>H</sup> = d &gt; 10, so 0 is always too small.</li>
+    <li><b>hi</b>: a β already tested and found <b>too big</b>. The answer is below it. Starts as <b>∞ = unknown</b>, because no β is known in advance to be too big.</li>
+  </ul>
+<pre><code>if (H too big) {              // beta too small → answer is above
+    lo = beta;
+    beta = (hi is infinity) ? 2*beta : (beta + hi)/2;   // double, or go halfway
+} else {                      // beta too big → answer is below
+    hi = beta;
+    beta = (beta + lo)/2;     // halfway back toward lo
+}</code></pre>
+  <p>This works only because <b>H always goes down when β goes up</b>, so one test tells you which side of the answer you're on. Stop when |H − log u| &lt; 0.00001, or after 200 tries.</p>
+  <div class="panel">
+    <div class="meta">INTERACTIVE · A NODE WITH 20 NEIGHBORS, TARGET 10</div>
+    <div class="row"><label for="beta">β</label><input type="range" id="beta" min="0" max="12" step="0.01" value="0"><span id="betaout" style="font-family:var(--f-mono);min-width:4.5em">0.000</span></div>
+    <div class="stats">
+      <div class="stat"><div class="l">Entropy H</div><div class="v" id="hval">0</div></div>
+      <div class="stat"><div class="l">Effective neighbors e<sup>H</sup></div><div class="v" id="ehval">0</div></div>
+      <div class="stat"><div class="l">Target</div><div class="v">10 <span style="font-size:.8rem;color:var(--muted)">H = 2.3026</span></div></div>
+    </div>
+    <div id="status" class="status"></div>
+    <div class="svgbox"><svg id="bars" viewBox="0 0 680 230" width="100%" role="img" aria-label="Probability of each neighbor"></svg></div>
+    <div class="row"><button id="bstep">Bisection step</button><button id="brun">Run to the end</button><button id="breset">Reset</button></div>
+    <div id="blog" class="log"></div>
+  </div>
+  <h3>The real run for that node</h3>
+  <div class="tbl"><table>
+    <tr><th>Step</th><th>lo</th><th>hi</th><th>Test β</th><th>e<sup>H</sup></th><th>What happens</th></tr>
+    <tr><td>1</td><td>0</td><td>none</td><td>1</td><td>15.2</td><td>too many → lo = 1, double → 2</td></tr>
+    <tr><td>2</td><td>1</td><td>none</td><td>2</td><td>11.7</td><td>too many → lo = 2, double → 4</td></tr>
+    <tr><td>3</td><td>2</td><td>none</td><td>4</td><td>8.65</td><td>too few → <b>hi = 4</b>, halfway → 3</td></tr>
+    <tr><td>4</td><td>2</td><td>4</td><td>3</td><td>9.85</td><td>too few → hi = 3 → 2.5</td></tr>
+    <tr><td>5</td><td>2</td><td>3</td><td>2.5</td><td>10.67</td><td>too many → lo = 2.5 → 2.75</td></tr>
+    <tr><td>6</td><td>2.5</td><td>3</td><td>2.75</td><td>10.24</td><td>too many → lo = 2.75 → 2.875</td></tr>
+    <tr><td>7</td><td>2.75</td><td>3</td><td>2.875</td><td>10.04</td><td>too many → lo = 2.875 → 2.9375</td></tr>
+    <tr><td>8</td><td>2.875</td><td>3</td><td>2.9375</td><td>9.95</td><td>too few → hi = 2.9375 → 2.906</td></tr>
+    <tr><td>15</td><td>2.9014</td><td>2.9023</td><td>2.9019</td><td>10.00</td><td>close enough, stop</td></tr>
+  </table></div>
+  <div class="panel">
+    <div class="meta">THE FENCES ON A NUMBER LINE</div>
+    <div class="svgbox"><svg id="fences" viewBox="0 0 680 400" width="100%" role="img" aria-label="Eight steps of the search: the range between the fences shrinks toward 2.90"></svg></div>
+  </div>
+  <p>Two phases: <b>searching</b> (steps 1–3, doubling until the first overshoot) and <b>narrowing</b> (every test halves the gap). Our β differs from the teachers' by about 1e-4 because both stop somewhere inside that tiny final gap.</p>
+  <p>Why the 200-try limit: a node whose top 12 weights are all equal can never get below 12 effective neighbors, and without the cap the doubling would go on forever.</p>
+</section>
+
+<section id="shortcut">
+  <h2><span class="n">08</span>The H shortcut formula</h2>
+  <p>The code computes <code>H = log(S) − beta * E / S</code> instead of −Σ p log p. They're the same thing. Write r<sub>j</sub> = log(w<sub>j</sub>/w<sub>max</sub>) and e<sub>j</sub> = exp(β r<sub>j</sub>), so that S = Σ e<sub>j</sub>, E = Σ e<sub>j</sub> r<sub>j</sub>, p<sub>j</sub> = e<sub>j</sub>/S, and log p<sub>j</sub> = β r<sub>j</sub> − log S:</p>
+  <div class="math">H = − Σ p<sub><i>j</i></sub> (β r<sub><i>j</i></sub> − log S) = log S · Σ p<sub><i>j</i></sub> − β Σ p<sub><i>j</i></sub> r<sub><i>j</i></sub> = log S − β · E / S</div>
+  <p>Since Σ p<sub>j</sub> = 1, the code never computes p<sub>j</sub> or log p<sub>j</sub> inside the loop. That saves a division and a <code>log</code> per neighbor, per try, per node.</p>
+</section>
+
+<section id="line-by-line">
+  <h2><span class="n">09</span>row_conditional line by line</h2>
+  <p>File: <code>src/kernels.h</code>, from line 28. Running example: a node with 4 neighbors of weights <b>0.9, 0.5, 0.3, 0.1</b>. Pretend u = 2 so the bisection actually runs; with u = 10 a 4-neighbor node takes the shortcut.</p>
+
+  <div class="line"><pre><code>#ifndef KERNELS_H
+#define KERNELS_H</code></pre><p><b>Include guard.</b> If the header gets included twice, the second copy is skipped. Standard boilerplate in every <code>.h</code>.</p></div>
+
+  <div class="line"><pre><code>#include &lt;math.h&gt;     // log, exp, fabs, INFINITY, isinf
+#include &lt;stdint.h&gt;   // int64_t: exactly 64-bit integers
+#include "tsne.h"     // our header; brings graph_t</code></pre><p><code>&lt; &gt;</code> means a system library, <code>" "</code> means our own file. 64-bit integers because nnz can be bigger than a normal <code>int</code> holds (about 2 billion).</p></div>
+
+  <div class="line"><pre><code>#define BISECT_TOL   1e-5
+#define BISECT_MAXIT 200</code></pre><p>Named constants, replaced before compiling. Change them in one place.</p></div>
+
+  <div class="line"><pre><code>static inline double row_conditional(const graph_t *W, int64_t i, double u,
+                                     double *cond, double *r) {</code></pre><p><code>static inline</code>: paste the body where it's called (a speed hint). Returns a <code>double</code>, which is β. <code>*W</code> is a pointer to the graph (no copy), and <code>const</code> means read-only. <code>cond</code> is the output array; <code>r</code> is scratch space reused for every node.</p></div>
+
+  <div class="line"><pre><code>const int64_t a = W-&gt;colptr[i], b = W-&gt;colptr[i + 1], d = b - a;
+if (d == 0) return 0.0;</code></pre><p>The CSC lookup. <code>-&gt;</code> reads a field through a pointer. <code>a</code> = start, <code>b</code> = one past the end, <code>d</code> = degree. Example: a = 20, b = 24, d = 4. Safety: no neighbors means nothing to do.</p></div>
+
+  <div class="line"><pre><code>double wmax = W-&gt;val[a], wmin = W-&gt;val[a];
+for (int64_t k = a; k &lt; b; k++) {
+  if (W-&gt;val[k] &gt; wmax) wmax = W-&gt;val[k];
+  if (W-&gt;val[k] &lt; wmin) wmin = W-&gt;val[k];
+}</code></pre><p>Start with the first weight; walk the neighbors (<code>k++</code> adds 1 each time) and keep the biggest and the smallest. Example: wmax = 0.9, wmin = 0.1.</p></div>
+
+  <div class="line"><pre><code>if (u &gt;= (double)d || wmin == wmax) {
+  for (int64_t k = a; k &lt; b; k++) cond[k] = 1.0 / (double)d;
+  return 0.0;
+}</code></pre><p><code>||</code> means OR. Shortcut: 10 or fewer neighbors, or all weights equal → equal shares, β = 0. <code>(double)d</code> is a cast: <b>1 / 4 with integers is 0</b> in C, a classic trap. Example: u = 2 &lt; 4 and the weights differ, so skip.</p></div>
+
+  <div class="line"><pre><code>for (int64_t k = a; k &lt; b; k++) r[k - a] = log(W-&gt;val[k] / wmax);</code></pre><p>Compute the logs once, outside the loop. <code>r</code> is filled from 0 (<code>k − a</code>). Example: r = 0, −0.588, −1.099, −2.197. All ≤ 0 because w/wmax ≤ 1.</p></div>
+
+  <div class="line"><pre><code>const double target = log(u);
+double beta = 1.0, lo = 0.0, hi = INFINITY, S = 1.0;</code></pre><p>The H we want (log 2 ≈ 0.693 in the example; log 10 ≈ 2.303 for real). The fences: start at 1, lo = 0, hi unknown.</p></div>
+
+  <div class="line"><pre><code>for (int it = 0; it &lt; BISECT_MAXIT; it++) {
+  double E = 0.0;
+  S = 0.0;
+  for (int64_t k = 0; k &lt; d; k++) {
+    double e = exp(beta * r[k]);
+    S += e;
+    E += e * r[k];
+  }</code></pre><p>At most 200 tries. Reset the totals, then for each neighbor: e = (w/wmax)<sup>β</sup>, S = Σ e, E = Σ e·r. Example at β = 1: e = 1, 0.556, 0.333, 0.111, so S = 2.000 and E = −0.937.</p></div>
+
+  <div class="line"><pre><code>  double H = log(S) - beta * E / S;
+  double diff = H - target;
+  if (fabs(diff) &lt; BISECT_TOL) break;</code></pre><p>Entropy by the shortcut. Example: log 2 + 0.469 = 1.162, so e<sup>H</sup> ≈ 3.2 (we want 2). Check: p = 0.5, 0.278, 0.167, 0.056 and −Σ p log p = 1.162. ✓ <code>fabs</code> = absolute value; <code>break</code> leaves the loop.</p></div>
+
+  <div class="line"><pre><code>  if (diff &gt; 0) {
+    lo = beta;
+    beta = isinf(hi) ? 2.0 * beta : 0.5 * (beta + hi);
+  } else {
+    hi = beta;
+    beta = 0.5 * (beta + lo);
+  }
+}</code></pre><p>The fences. <code>a ? b : c</code> means "if a then b else c". Example: diff = +0.469 &gt; 0, so lo = 1, hi is still ∞, next β = 2. Then 2 → 4 (overshoot, hi = 4) → 3 → …</p></div>
+
+  <div class="line"><pre><code>S = 0.0;
+for (int64_t k = 0; k &lt; d; k++) S += exp(beta * r[k]);
+for (int64_t k = a; k &lt; b; k++) cond[k] = exp(beta * r[k - a]) / S;
+return beta;</code></pre><p>Recompute S for the β being returned (needed if the 200-try limit was hit; harmless after a <code>break</code>). Write p<sub>j|i</sub> into <code>cond</code> at the <b>graph positions</b> <code>k</code>, so <code>cond[k]</code> and <code>row[k]</code> describe the same edge. Return β, which the caller stores in <code>beta[i]</code>.</p></div>
+
+  <h3>The whole function in six sentences</h3>
+  <ol>
+    <li>Find node <i>i</i>'s neighbors (a, b, d).</li>
+    <li>Find the biggest and smallest weight.</li>
+    <li>If the node has u or fewer neighbors, or all weights are equal: equal shares, β = 0.</li>
+    <li>Otherwise precompute r = log(w/wmax) once.</li>
+    <li>Bisection: compute H, compare with log u, move a fence, pick a new β, until within 0.00001.</li>
+    <li>Write p<sub>j|i</sub> = exp(β r)/S and return β.</li>
+  </ol>
+</section>
+
+<section id="reading">
+  <h2><span class="n">10</span>Where to start reading</h2>
+  <div class="tbl"><table>
+    <tr><th>Stage</th><th>Read</th><th>Why</th></tr>
+    <tr><td>1. Data</td><td><code>starter/data.h</code> (34 lines), <code>starter/readdata.c</code> (25 lines)</td><td>The structs every file uses; the smallest complete program. Run <code>./readdata ../data/k49_norm_10NN</code>.</td></tr>
+    <tr><td>2. Big picture</td><td><code>src/main.c</code> function <code>main</code> (line 73), mostly lines 113–135; skim <code>src/tsne.h</code></td><td>The four steps called in order, each with a stopwatch.</td></tr>
+    <tr><td>3. Math</td><td><code>src/tsne_seq.c</code> (the loops) with <code>src/kernels.h</code> (one item)</td><td>Step 1: <code>compute_P</code> line 12 → <code>row_conditional</code> line 28 ✅. Next: <code>find_entry</code>, <code>symmetrize_col</code> line 71.</td></tr>
+  </table></div>
+  <p>Skip for now: <code>radix_sort</code>, <code>spread_bits</code>, <code>quantize</code>, <code>morton</code> (tree tricks, later), <code>write_var</code>/<code>save</code> (file output), the <code>getopt</code> option parsing.</p>
+  <p class="key">Tip: break things on purpose. Set <code>BISECT_TOL</code> to <code>1e-2</code>, run <code>make &amp;&amp; ./bin/tsne_seq data/k49_norm_10NN -o -</code>, watch the β error grow, then change it back.</p>
+</section>
+
+<section id="laptop">
+  <h2><span class="n">11</span>Working from the laptop</h2>
+  <p>On the main computer, save to GitHub:</p>
+<pre><code>cd ~/parallel-processing-task-1 &amp;&amp; git add Makefile .gitignore src results notes
+git commit -m "Sequential t-SNE gradient"
+git push origin main</code></pre>
+  <p>On the laptop (WSL Ubuntu), or use a GitHub Codespace instead:</p>
+<pre><code>git clone https://github.com/Gr1gor1s/parallel-processing-task-1.git
+cd parallel-processing-task-1 &amp;&amp; bash env/setup.sh
+make &amp;&amp; ./bin/tsne_seq data/k49_norm_10NN</code></pre>
+  <p>Rule: <b>pull before you start, push when you stop</b>. Do the final benchmarks on the 16-core Threadripper.</p>
+</section>
+
+<section id="check">
+  <h2><span class="n">12</span>Check yourself</h2>
+  <details><summary>In the 5-node CSC example, what are colptr[3] and colptr[4], and the degree of node 3?</summary><p>colptr[3] = 8, colptr[4] = 10, so the degree is 10 − 8 = 2 (neighbors 1 and 4).</p></details>
+  <details><summary>A node has 6 neighbors. What is its β, and why?</summary><p>β = 0. u = 10 ≥ 6, so the node can't listen to more than it has: equal shares, 1/6 each.</p></details>
+  <details><summary>Why <code>1.0 / (double)d</code> and not <code>1 / d</code>?</summary><p>With two integers C does integer division: 1 / 4 = 0. The cast makes it a decimal division: 0.25.</p></details>
+  <details><summary>Why is <code>r</code> indexed with <code>k − a</code> but <code>cond</code> with <code>k</code>?</summary><p><code>r</code> is small scratch space filled from 0 for this node only. <code>cond</code> is aligned with the whole graph, so <code>cond[k]</code> belongs to the same edge as <code>row[k]</code>.</p></details>
+  <details><summary>In the 4-neighbor example with u = 2, the first test gave e<sup>H</sup> ≈ 3.2. Which fence moved, and what was the next β?</summary><p>Too many neighbors, so β was too small: lo = 1. hi was still unknown, so β doubled to 2.</p></details>
+  <details><summary>Degree 50, answer β = 13. How many doublings before hi is set?</summary><p>Tests 1, 2, 4, 8 are too small; 16 is the first overshoot. So hi = 16 is set at the 5th test, after 4 doublings.</p></details>
+  <details><summary>Why can bisection be used at all?</summary><p>Because H always decreases as β grows. One test then tells you which side of the answer you're on.</p></details>
+</section>
+
+<p class="meta">Next lessons: symmetrization (find_entry, symmetrize_col) → attraction (sparse × dense) → quadtree and Barnes–Hut.</p>
+</div>
+
+<script>
+(function(){
+const NS='http://www.w3.org/2000/svg';
+function mk(svg,t,a,txt){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(txt!==undefined)e.textContent=txt;svg.appendChild(e);return e;}
+
+/* CSC explorer */
+const sv=document.getElementById('csc');
+const E=[[0,1,.9],[0,2,.5],[1,2,.3],[1,3,.7],[2,4,.2],[3,4,.6]];
+const P=[[70,90],[220,70],[100,210],[250,190],[180,290]];
+const n=5, W=[...Array(n)].map(()=>Array(n).fill(0));
+E.forEach(([a,b,w])=>{W[a][b]=w;W[b][a]=w;});
+const colptr=[0],row=[],val=[];
+for(let j=0;j<n;j++){for(let i=0;i<n;i++)if(W[i][j]){row.push(i);val.push(W[i][j]);}colptr.push(row.length);}
+mk(sv,'text',{x:40,y:30,class:'b'},'Graph');
+const eEls=E.map(([a,b,w])=>{const l=mk(sv,'line',{x1:P[a][0],y1:P[a][1],x2:P[b][0],y2:P[b][1],class:'edge'});mk(sv,'text',{x:(P[a][0]+P[b][0])/2+6,y:(P[a][1]+P[b][1])/2-6,class:'sm'},w);return {a,b,l};});
+const nEls=P.map(([x,y],i)=>{const c=mk(sv,'circle',{cx:x,cy:y,r:17,class:'nd',tabindex:0,role:'button','aria-label':'Node '+i});c.addEventListener('click',()=>sel(i));c.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();sel(i);}});
+const t=mk(sv,'text',{x:x,y:y,'text-anchor':'middle','dominant-baseline':'central',class:'b','pointer-events':'none'},i);return c;});
+const mx0=380,my0=60,cs=40;
+mk(sv,'text',{x:mx0,y:30,class:'b'},'Matrix W (row i, column j)');
+const mc=[];
+for(let j=0;j<n;j++){const h=mk(sv,'text',{x:mx0+j*cs+cs/2,y:my0-8,class:'sm','text-anchor':'middle',style:'cursor:pointer'},'col '+j);h.addEventListener('click',()=>sel(j));}
+for(let i=0;i<n;i++){mk(sv,'text',{x:mx0-10,y:my0+i*cs+cs/2,class:'sm','text-anchor':'end','dominant-baseline':'central'},'row '+i);mc.push([]);
+for(let j=0;j<n;j++){mc[i].push(mk(sv,'rect',{x:mx0+j*cs,y:my0+i*cs,width:cs,height:cs,class:'cell'}));mk(sv,'text',{x:mx0+j*cs+cs/2,y:my0+i*cs+cs/2,'text-anchor':'middle','dominant-baseline':'central',class:W[i][j]?'':'sm'},W[i][j]?W[i][j]:'·');}}
+const ax=130,cw=40;
+function arr(name,data,y){mk(sv,'text',{x:40,y:y+cw/2,class:'b','dominant-baseline':'central'},name);
+return data.map((v,k)=>{const r=mk(sv,'rect',{x:ax+k*cw,y:y,width:cw,height:cw,class:'cell'});mk(sv,'text',{x:ax+k*cw+cw/2,y:y+cw/2,'text-anchor':'middle','dominant-baseline':'central'},v);mk(sv,'text',{x:ax+k*cw+cw/2,y:y-7,class:'sm','text-anchor':'middle'},k);return r;});}
+mk(sv,'text',{x:40,y:322,class:'sm'},'position →');
+const cpc=arr('colptr',colptr,340), rc=arr('row',row,400), vc=arr('val',val,458);
+sv.setAttribute('viewBox','0 0 680 510');
+function sel(i){
+nEls.forEach((c,k)=>c.setAttribute('class','nd'+(k===i?' on':'')));
+eEls.forEach(({a,b,l})=>l.setAttribute('class','edge'+(a===i||b===i?' on':'')));
+for(let r=0;r<n;r++)for(let j=0;j<n;j++)mc[r][j].setAttribute('class','cell'+(j===i&&W[r][j]?' hl':''));
+cpc.forEach((c,k)=>c.setAttribute('class','cell'+(k===i||k===i+1?' hl':'')));
+const a=colptr[i],b=colptr[i+1];
+[rc,vc].forEach(A=>A.forEach((c,k)=>c.setAttribute('class','cell'+(k>=a&&k<b?' hl':''))));
+const nb=[];for(let k=a;k<b;k++)nb.push('node '+row[k]+' (w = '+val[k]+')');
+document.getElementById('cscinfo').innerHTML='Node '+i+': colptr['+i+'] = '+a+', colptr['+(i+1)+'] = '+b+'<br>neighbors at positions '+a+' … '+(b-1)+', so degree = '+b+' − '+a+' = '+(b-a)+'<br>'+nb.join(', ');}
+sel(1);
+
+/* entropy and bisection */
+const w=[1,.97,.93,.9,.85,.8,.74,.68,.6,.52,.45,.38,.3,.24,.18,.13,.09,.06,.04,.02];
+const d=w.length, r=w.map(x=>Math.log(x)), T=Math.log(10);
+const bs=document.getElementById('bars'), bw=26,gap=4,x0=40,base=190,hmax=150, rects=[];
+const style=getComputedStyle(document.documentElement);
+for(let j=0;j<d;j++){const x=x0+j*(bw+gap);rects.push(mk(bs,'rect',{x:x,width:bw,rx:3,style:'fill:var(--accent)'}));mk(bs,'text',{x:x+bw/2,y:base+16,'text-anchor':'middle',class:'sm'},w[j]);}
+mk(bs,'line',{x1:x0-4,x2:x0+d*(bw+gap),y1:base,y2:base,style:'stroke:var(--line)'});
+mk(bs,'text',{x:x0,y:base+34,class:'sm'},'weight of each neighbor (bar height = probability, top of chart = 0.5)');
+function calc(b){let S=0,Es=0;const e=r.map(x=>Math.exp(b*x));e.forEach((v,k)=>{S+=v;Es+=v*r[k];});return {p:e.map(v=>v/S),H:Math.log(S)-b*Es/S};}
+function show(b){const {p,H}=calc(b);
+p.forEach((v,j)=>{const h=Math.min(v/0.5,1)*hmax;rects[j].setAttribute('y',base-h);rects[j].setAttribute('height',Math.max(h,0.5));});
+document.getElementById('betaout').textContent=b.toFixed(3);
+document.getElementById('hval').textContent=H.toFixed(4);
+document.getElementById('ehval').textContent=Math.exp(H).toFixed(2);
+const df=H-T, st=document.getElementById('status');
+if(Math.abs(df)<1e-5){st.textContent='Match: |H − log 10| < 0.00001. Stop.';st.style.color='var(--good)';}
+else if(df>0){st.textContent='H too big: listening to more than 10, so β must go up.';st.style.color='var(--muted)';}
+else{st.textContent='H too small: listening to fewer than 10, so β must go down.';st.style.color='var(--muted)';}}
+const sl=document.getElementById('beta'); sl.addEventListener('input',()=>show(+sl.value));
+let B,lo,hi,it,done,lines;
+function reset(){B=1;lo=0;hi=Infinity;it=0;done=false;lines=[];document.getElementById('blog').textContent='Start: β = 1, lower fence = 0, upper fence = none';sl.value=1;show(1);}
+function step(){if(done)return;const {H}=calc(B),df=H-T;it++;
+let m='step '+it+': β = '+B.toFixed(5)+'  e^H = '+Math.exp(H).toFixed(3)+'  ';
+if(Math.abs(df)<1e-5){m+='close enough, stop';done=true;}
+else if(df>0){lo=B;const nb=isFinite(hi)?0.5*(B+hi):2*B;m+='too many → lo = '+lo.toFixed(4)+(isFinite(hi)?', halfway to hi':', no hi yet: double');B=nb;}
+else{hi=B;B=0.5*(B+lo);m+='too few → hi = '+hi.toFixed(4)+', halfway to lo';}
+lines.push(m);document.getElementById('blog').innerHTML=lines.slice(-8).join('<br>')+(lines.length>8?'<br>('+lines.length+' steps so far)':'');
+sl.value=Math.min(B,12);show(B);}
+document.getElementById('bstep').addEventListener('click',step);
+document.getElementById('brun').addEventListener('click',()=>{let g=0;while(!done&&g++<200)step();});
+document.getElementById('breset').addEventListener('click',reset);
+reset();sl.value=0;show(0);
+
+/* fences number line */
+const fs=document.getElementById('fences'), X=b=>140+106.67*b;
+[0,1,2,3,4].forEach(t=>{mk(fs,'text',{x:X(t),y:32,'text-anchor':'middle',class:'sm'},t);mk(fs,'line',{x1:X(t),x2:X(t),y1:41,y2:49,style:'stroke:var(--muted)'});});
+mk(fs,'line',{x1:140,x2:630,y1:45,y2:45,style:'stroke:var(--line)'});
+mk(fs,'text',{x:40,y:32,class:'sm'},'β axis');
+mk(fs,'line',{x1:X(2.902),x2:X(2.902),y1:55,y2:330,style:'stroke:var(--muted);stroke-dasharray:3 3'});
+mk(fs,'text',{x:X(2.902),y:346,'text-anchor':'middle',class:'sm'},'answer ≈ 2.90');
+const S8=[[0,null,1,'up'],[1,null,2,'up'],[2,null,4,'down'],[2,4,3,'down'],[2,3,2.5,'up'],[2.5,3,2.75,'up'],[2.75,3,2.875,'up'],[2.875,3,2.9375,'down']];
+S8.forEach(([l,h,b,v],k)=>{const y=80+k*34;
+mk(fs,'text',{x:40,y:y,'dominant-baseline':'central',class:'sm'},'step '+(k+1));
+const x1=X(l),x2=h===null?620:X(h);
+mk(fs,'rect',{x:x1,y:y-7,width:x2-x1,height:14,rx:3,style:'fill:var(--good-soft);stroke:var(--good);stroke-width:.5'});
+if(h===null)mk(fs,'text',{x:626,y:y,'dominant-baseline':'central',class:'sm'},'∞');
+mk(fs,'circle',{cx:X(b),cy:y,r:6,style:'fill:'+(v==='up'?'var(--warm)':'var(--violet)')});});
+mk(fs,'rect',{x:40,y:368,width:18,height:12,rx:3,style:'fill:var(--good-soft);stroke:var(--good);stroke-width:.5'});
+mk(fs,'text',{x:64,y:374,'dominant-baseline':'central',class:'sm'},'between the fences');
+mk(fs,'circle',{cx:240,cy:374,r:6,style:'fill:var(--warm)'});
+mk(fs,'text',{x:252,y:374,'dominant-baseline':'central',class:'sm'},'β too small, raise lo');
+mk(fs,'circle',{cx:430,cy:374,r:6,style:'fill:var(--violet)'});
+mk(fs,'text',{x:442,y:374,'dominant-baseline':'central',class:'sm'},'β too big, lower hi');
+})();
+</script>
