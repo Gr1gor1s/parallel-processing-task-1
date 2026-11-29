@@ -76,7 +76,7 @@ details p{margin-top:.5rem}
 <header style="display:flex;flex-direction:column;gap:.7rem">
   <div class="meta">PARALLEL &amp; DISTRIBUTED SYSTEMS · HOMEWORK 1 · DUE MON NOV 30, 23:59</div>
   <h1>t-SNE homework study guide</h1>
-  <p class="lede">Everything we covered so far, slowly: what the program computes, how a graph is stored, what entropy means, and how β is found, down to each line of <code>row_conditional</code>.</p>
+  <p class="lede">Everything we covered so far, slowly: what the program computes, how a graph is stored, what entropy means, and how β is found, down to each line of <code>row_conditional</code>; then symmetrization, the points Y and Q, the objective, the gradient derived step by step, the attraction as a sparse × dense product, and our quadtree (Morton codes) and Barnes–Hut walk.</p>
 </header>
 
 <nav aria-label="Lessons">
@@ -90,6 +90,16 @@ details p{margin-top:.5rem}
     <li><a href="#bisection">Finding β: the two fences</a></li>
     <li><a href="#shortcut">The H shortcut formula</a></li>
     <li><a href="#line-by-line">row_conditional line by line</a></li>
+    <li><a href="#symmetrize">Symmetrize: one number per edge</a></li>
+    <li><a href="#embedding">The points Y, and Q and Z</a></li>
+    <li><a href="#objective">The objective: KL(P‖Q)</a></li>
+    <li><a href="#gradient">The gradient, derived slowly</a></li>
+    <li><a href="#attraction">Attraction: sparse × dense</a></li>
+    <li><a href="#direct">Repulsion the slow way</a></li>
+    <li><a href="#quadtree">The quadtree: idea and pseudocode</a></li>
+    <li><a href="#mytree">Our tree: Morton codes</a></li>
+    <li><a href="#walk">The Barnes–Hut walk</a></li>
+    <li><a href="#choose-m">Choosing m</a></li>
     <li><a href="#reading">Where to start reading</a></li>
     <li><a href="#laptop">Working from the laptop</a></li>
     <li><a href="#check">Check yourself</a></li>
@@ -320,20 +330,354 @@ return beta;</code></pre><p>Recompute S for the β being returned (needed if the
   </ol>
 </section>
 
+<section id="symmetrize">
+  <h2><span class="n">10</span>Symmetrize: one number per edge</h2>
+  <p>After step 1, every node has its own opinion of each neighbor: p<sub>j|i</sub> (how much <i>i</i> listens to <i>j</i>) is in <code>cond[k]</code>, and p<sub>i|j</sub> (how much <i>j</i> listens to <i>i</i>) is somewhere else. t-SNE wants one number per edge, so it averages them:</p>
+  <div class="math">p<sub><i>ij</i></sub> = ( p<sub><i>j</i>|<i>i</i></sub> + p<sub><i>i</i>|<i>j</i></sub> ) / 2<i>n</i></div>
+  <p>Dividing by 2<i>n</i> makes all of P add up to 1: each of the <i>n</i> rows of <code>cond</code> adds up to 1, so the total is 2<i>n</i> before dividing. P has the same filled boxes as W, so it reuses <code>colptr</code> and <code>row</code> and only needs its own values array, <code>Pval</code>.</p>
+  <h3>The mirror lookup</h3>
+  <p>The entry at position <code>k</code> is column <i>i</i>, row <i>j</i>. Its <b>mirror</b> is column <i>j</i>, row <i>i</i>. To find it, look inside column <i>j</i> for the row number <i>i</i>. The rows are sorted, so use <b>binary search</b>.</p>
+  <p>Example with the CSC graph of lesson 04: k = 3 is column 1, row 2, so we need row 1 inside column 2. Column 2 is positions 5…7 with rows [0, 1, 4]. Binary search: lo = 5, hi = 7, mid = 6, row[6] = 1, found. So the mirror is kt = 6. Nodes 1 and 2 both have 3 neighbors (≤ u = 10), so cond[3] = cond[6] = 1/3, and Pval[3] = (1/3 + 1/3) / (2·5) = 0.0667.</p>
+  <div class="line"><pre><code>static inline int64_t find_entry(const graph_t *W, int64_t j, int64_t i) {
+  int64_t lo = W-&gt;colptr[j], hi = W-&gt;colptr[j + 1] - 1;
+  while (lo &lt;= hi) {
+    int64_t mid = lo + (hi - lo) / 2;
+    if (W-&gt;row[mid] &lt; i) lo = mid + 1;
+    else if (W-&gt;row[mid] &gt; i) hi = mid - 1;
+    else return mid;
+  }
+  return -1;
+}</code></pre><p>Search column <i>j</i> (positions colptr[j] … colptr[j+1]−1) for row <i>i</i>. Look in the middle: if it's too small go right, if it's too big go left, if equal you're done. Each step halves the range, so a column of 3,299 entries needs about 12 steps instead of 3,299. <code>lo + (hi − lo)/2</code> is the middle written so it can't overflow. It never returns −1 here, because W is symmetric: if <i>j</i> is in <i>i</i>'s list, <i>i</i> is in <i>j</i>'s.</p></div>
+  <div class="line"><pre><code>static inline void symmetrize_col(const graph_t *W, int64_t i,
+                                  const double *cond, double *Pval) {
+  const double s = 1.0 / (2.0 * (double)W-&gt;n);
+  for (int64_t k = W-&gt;colptr[i]; k &lt; W-&gt;colptr[i + 1]; k++) {
+    int64_t kt = find_entry(W, W-&gt;row[k], i);
+    Pval[k] = (cond[k] + cond[kt]) * s;
+  }
+}</code></pre><p>For every neighbor of <i>i</i>: find the mirror <code>kt</code> and average the two conditionals. <code>s</code> is computed once, so the loop multiplies instead of dividing. Each column only <b>writes</b> its own <code>Pval[k]</code>, so different columns can run on different threads with no locks.</p></div>
+</section>
+
+<section id="embedding">
+  <h2><span class="n">11</span>The points Y, and Q and Z</h2>
+  <p><b>Y is just coordinates.</b> Each node <i>i</i> becomes a dot on a sheet of paper at y<sub>i</sub> = (x, y). In the code, node <i>i</i> is at <code>(Y0[2*i], Y0[2*i+1])</code>. The homework gives you <code>Y0</code>, the picture after 300 iterations of a full t-SNE run, and you compute the gradient once, there.</p>
+  <p class="key"><b>How a full run would start (not needed for the homework):</b> put every point at a tiny random position around (0, 0), standard deviation 0.0001, so it's one small blob with no structure. Then repeat hundreds of times: measure Q, compute the forces, move each point a little. For the first ~250 iterations P is multiplied by 12 (<b>early exaggeration</b>), so the springs win and neighbors clump together first. The README says Y0 is already past that, so <b>no</b> exaggeration here.</p>
+  <h3>Q: how close the points are on the paper, as probabilities</h3>
+  <p>Three steps for every pair:</p>
+  <ol>
+    <li>distance squared: d<sub>ij</sub><sup>2</sup> = (x<sub>i</sub> − x<sub>j</sub>)<sup>2</sup> + (y<sub>i</sub> − y<sub>j</sub>)<sup>2</sup></li>
+    <li>kernel (closeness from 0 to 1): k<sub>ij</sub> = 1 / (1 + d<sub>ij</sub><sup>2</sup>). It's 1 at distance 0, 0.5 at 1, 0.1 at 3, and 0.0099 at 10. It never reaches 0 (the <b>heavy tail</b>).</li>
+    <li>normalize: Z = sum of k over <b>all</b> ordered pairs (i, j) with i ≠ j, and q<sub>ij</sub> = k<sub>ij</sub> / Z. Now all q add up to 1, like P.</li>
+  </ol>
+  <div class="math">q<sub><i>ij</i></sub> = (1 + ‖y<sub><i>i</i></sub> − y<sub><i>j</i></sub>‖<sup>2</sup>)<sup>−1</sup> / Z ,&nbsp;&nbsp;&nbsp; Z = Σ<sub><i>k</i>≠<i>l</i></sub> (1 + ‖y<sub><i>k</i></sub> − y<sub><i>l</i></sub>‖<sup>2</sup>)<sup>−1</sup></div>
+  <p>Example: A = (0,0), B = (1,0), C = (0,2), D = (3,3).</p>
+  <div class="tbl"><table>
+    <tr><th>Pair</th><th>d²</th><th>k = 1/(1+d²)</th><th>q = k/Z</th></tr>
+    <tr><td>A–B</td><td>1</td><td>0.5000</td><td>0.2311</td></tr>
+    <tr><td>A–C</td><td>4</td><td>0.2000</td><td>0.0925</td></tr>
+    <tr><td>A–D</td><td>18</td><td>0.0526</td><td>0.0243</td></tr>
+    <tr><td>B–C</td><td>5</td><td>0.1667</td><td>0.0770</td></tr>
+    <tr><td>B–D</td><td>13</td><td>0.0714</td><td>0.0330</td></tr>
+    <tr><td>C–D</td><td>10</td><td>0.0909</td><td>0.0420</td></tr>
+    <tr><td><b>sum</b></td><td></td><td>1.0816</td><td>0.5000</td></tr>
+  </table></div>
+  <p>Every pair counts twice (A–B and B–A), so Z = 2 × 1.0816 = 2.1633 and the sum of all q is 2 × 0.5 = 1. ✓</p>
+  <h3>Why Z: two reasons</h3>
+  <ol>
+    <li><b>To compare Q with P.</b> The KL divergence compares probability distributions. P adds up to 1, so Q must too.</li>
+    <li><b>Z ties every pair together, and that is the repulsion.</b> The "pie" always has size 1. If two unrelated points crowd together, their k grows, Z grows, and every other q gets smaller, including the q of real edges. That makes the picture worse (lesson 12), so t-SNE pushes crowded points apart.</li>
+  </ol>
+  <p><b>P is sparse, Q is dense.</b> p<sub>ij</sub> &gt; 0 only on edges. q<sub>ij</sub> &gt; 0 for every pair, because 1/(1+d²) is never 0. Q is never stored (n² numbers would be terabytes). The code only needs Z and the force sums.</p>
+</section>
+
+<section id="objective">
+  <h2><span class="n">12</span>The objective: how wrong is the picture?</h2>
+  <div class="math">C(Y) = KL(P ‖ Q) = Σ<sub><i>i</i>≠<i>j</i></sub> p<sub><i>ij</i></sub> log ( p<sub><i>ij</i></sub> / q<sub><i>ij</i></sub> )</div>
+  <p>For each pair, compare "how close they should be" (p) with "how close they are" (q). C ≥ 0 always, and C = 0 only if Q = P exactly. t-SNE moves the points to make C as small as possible.</p>
+  <div class="tbl"><table>
+    <tr><th>Case</th><th>p/q</th><th>term p·log(p/q)</th></tr>
+    <tr><td>edge at the right distance (q = p)</td><td>1</td><td>0, perfect</td></tr>
+    <tr><td>edge far apart (q ≪ p)</td><td>large</td><td><b>big penalty</b>: neighbors are pulled together</td></tr>
+    <tr><td>edge a bit too close (q &gt; p)</td><td>&lt; 1</td><td>small negative</td></tr>
+    <tr><td>no edge (p = 0)</td><td></td><td>0, not in the sum at all</td></tr>
+  </table></div>
+  <p>Non-edges don't appear in the sum, so what pushes them apart? Z, through the normalization (lesson 11). You can see it by splitting the log, with log q<sub>ij</sub> = −log(1 + d<sub>ij</sub><sup>2</sup>) − log Z and Σ p = 1:</p>
+  <div class="math">C = <span style="color:var(--muted)">Σ p<sub><i>ij</i></sub> log p<sub><i>ij</i></sub></span> &nbsp;+&nbsp; Σ<sub>edges</sub> p<sub><i>ij</i></sub> log(1 + d<sub><i>ij</i></sub><sup>2</sup>) &nbsp;+&nbsp; log Z</div>
+  <div class="tbl"><table>
+    <tr><th>Term</th><th>Depends on Y?</th><th>Becomes</th><th>Cost</th></tr>
+    <tr><td>(α) Σ p log p</td><td>no, P is fixed</td><td>nothing (derivative 0)</td><td></td></tr>
+    <tr><td>(β) Σ p log(1+d²)</td><td>yes, edges only</td><td><b>attraction</b></td><td>O(nnz)</td></tr>
+    <tr><td>(γ) log Z</td><td>yes, all pairs</td><td><b>repulsion</b></td><td>O(n²), so Barnes–Hut</td></tr>
+  </table></div>
+  <p>The code never computes C or Q. It only computes the gradient of C.</p>
+</section>
+
+<section id="gradient">
+  <h2><span class="n">13</span>The gradient, derived slowly</h2>
+  <p>Question: <b>if I move point <i>i</i> a little, how does C change?</b> The answer is ∂C/∂y<sub>i</sub>, a 2-D arrow that points where C <i>increases</i>. We move the other way: y<sub>i</sub> ← y<sub>i</sub> − η·∂C/∂y<sub>i</sub>. The result is:</p>
+  <div class="math">∂C/∂y<sub><i>i</i></sub> = 4 ( F<sup>attr</sup><sub><i>i</i></sub> − F<sup>rep</sup><sub><i>i</i></sub> )</div>
+  <div class="math">F<sup>attr</sup><sub><i>i</i></sub> = Σ<sub><i>j</i> ∈ neighbors</sub> p<sub><i>ij</i></sub> (1+d<sub><i>ij</i></sub><sup>2</sup>)<sup>−1</sup> (y<sub><i>i</i></sub> − y<sub><i>j</i></sub>) &nbsp;&nbsp;&nbsp; F<sup>rep</sup><sub><i>i</i></sub> = (1/Z) Σ<sub><i>j</i>≠<i>i</i></sub> (1+d<sub><i>ij</i></sub><sup>2</sup>)<sup>−2</sup> (y<sub><i>i</i></sub> − y<sub><i>j</i></sub>)</div>
+  <p>Where do the 4 and the squared kernel come from? Here it is worked on three points, all connected:</p>
+  <div class="math">y<sub>1</sub> = (0,0), y<sub>2</sub> = (1,0), y<sub>3</sub> = (0,2); &nbsp; p<sub>12</sub> = 0.2, p<sub>13</sub> = 0.1, p<sub>23</sub> = 0.2</div>
+  <h3>Step 1: which terms contain y<sub>1</sub>? (the "2 outside")</h3>
+  <p>Σ<sub>i≠j</sub> means all <b>ordered</b> pairs: (1,2), (1,3), (2,1), (2,3), (3,1), (3,2), which is 6 terms. y<sub>1</sub> is in every term that has 1 first <b>or</b> second: (1,2), (1,3), (2,1), (3,1). That's <b>two per neighbor</b>. The terms (2,3) and (3,2) don't contain y<sub>1</sub>, so their derivative is 0. Because p<sub>12</sub> = p<sub>21</sub> and d<sub>12</sub> = d<sub>21</sub>, the term (2,1) is identical to (1,2). So the part with y<sub>1</sub> is:</p>
+  <div class="math">2 p<sub>12</sub> log(1+d<sub>12</sub><sup>2</sup>) + 2 p<sub>13</sub> log(1+d<sub>13</sub><sup>2</sup>)</div>
+  <h3>Step 2: the derivative, one coordinate at a time</h3>
+  <p>Write y<sub>1</sub> = (a<sub>1</sub>, b<sub>1</sub>). Then d<sub>12</sub><sup>2</sup> = (a<sub>1</sub> − a<sub>2</sub>)<sup>2</sup> + (b<sub>1</sub> − b<sub>2</sub>)<sup>2</sup>. The derivative with respect to a<sub>1</sub> is 2(a<sub>1</sub> − a<sub>2</sub>) (the (b…)<sup>2</sup> part is a constant), and with respect to b<sub>1</sub> it's 2(b<sub>1</sub> − b<sub>2</sub>). As one arrow: <b>∂d<sup>2</sup>/∂y<sub>1</sub> = 2(y<sub>1</sub> − y<sub>2</sub>)</b>.</p>
+  <h3>Step 3: attraction, from term (β)</h3>
+  <p>Chain rule: the derivative of log(1+u) is 1/(1+u) times the derivative of u. So:</p>
+  <div class="math">∂(β)/∂y<sub>1</sub> = <b>2</b>·[ p<sub>12</sub> · <b>2</b>(y<sub>1</sub>−y<sub>2</sub>)/(1+d<sub>12</sub><sup>2</sup>) + p<sub>13</sub> · <b>2</b>(y<sub>1</sub>−y<sub>3</sub>)/(1+d<sub>13</sub><sup>2</sup>) ] = 4 F<sup>attr</sup><sub>1</sub></div>
+  <p>2 (duplicate terms) × 2 (derivative of a square) = <b>4</b>. With numbers: 4·[0.2·½·(−1,0) + 0.1·⅕·(0,−2)] = 4·(−0.1, −0.04) = <b>(−0.40, −0.16)</b>.</p>
+  <h3>Step 4: repulsion, from term (γ) = log Z</h3>
+  <p>Chain rule for the log: ∂ log Z/∂y<sub>1</sub> = (1/Z)·∂Z/∂y<sub>1</sub>. Z has the same "two terms per pair" (k<sub>12</sub> and k<sub>21</sub>), and the derivative of (1+u)<sup>−1</sup> is −(1+u)<sup>−2</sup>. That's where the <b>squared</b> kernel comes from:</p>
+  <div class="math">∂Z/∂y<sub>1</sub> = 2·Σ<sub><i>j</i></sub> [ −(1+d<sub>1<i>j</i></sub><sup>2</sup>)<sup>−2</sup> · 2(y<sub>1</sub>−y<sub><i>j</i></sub>) ] &nbsp;⇒&nbsp; ∂(γ)/∂y<sub>1</sub> = −4 F<sup>rep</sup><sub>1</sub></div>
+  <p>With numbers: k<sub>12</sub> = 0.5, k<sub>13</sub> = 0.2, k<sub>23</sub> = 1/6, so Z = 2(0.5 + 0.2 + 0.1667) = 1.7333. Then Σ k² (y<sub>1</sub> − y<sub>j</sub>) = 0.25·(−1,0) + 0.04·(0,−2) = (−0.25, −0.08), so F<sup>rep</sup><sub>1</sub> = (−0.1442, −0.0462) and ∂(γ)/∂y<sub>1</sub> = <b>(+0.577, +0.185)</b>.</p>
+  <h3>Check by hand (numerical derivative)</h3>
+  <p>Move a<sub>1</sub> from 0 to 0.001. Only d<sub>12</sub><sup>2</sup> changes, to 0.998001.</p>
+  <ul>
+    <li>(β): Δ = 2·0.2·[log 1.998001 − log 2] = −0.0004002. Divided by 0.001 that's <b>−0.400</b> ✓. Forgetting the "2 outside" would give −0.20, wrong by 2×.</li>
+    <li>(γ): k<sub>12</sub> grows by 0.0005003, so ΔZ = 2 × 0.0005003 and Δ log Z ≈ ΔZ/Z = 0.000577. Divided by 0.001 that's <b>0.577</b> ✓.</li>
+  </ul>
+  <h3>Step 5: together, and the signs</h3>
+  <p>∂C/∂y<sub>1</sub> = (−0.400, −0.160) + (0.577, 0.185) = (0.177, 0.025). We move the opposite way, (−0.177, −0.025): point 1 moves <b>away</b>, so repulsion wins here. Why? q<sub>12</sub> = 0.5/1.733 = 0.288 &gt; p<sub>12</sub> = 0.2, and q<sub>13</sub> = 0.115 &gt; p<sub>13</sub> = 0.1. Both pairs are closer than the graph says.</p>
+  <p class="key">The move is y<sub>i</sub> ← y<sub>i</sub> <b>−</b> 4η F<sup>attr</sup><sub>i</sub> <b>+</b> 4η F<sup>rep</sup><sub>i</sub>. F<sup>attr</sup> adds up arrows (y<sub>i</sub> − y<sub>j</sub>) that point from the neighbor to <i>i</i>. With the minus, <i>i</i> moves toward its neighbors (springs). F<sup>rep</sup> has a plus, so <i>i</i> moves away from everyone (magnets). An equivalent form: ∂C/∂y<sub>i</sub> = 4 Σ<sub>j</sub> (p<sub>ij</sub> − q<sub>ij</sub>)(1+d<sub>ij</sub><sup>2</sup>)<sup>−1</sup>(y<sub>i</sub> − y<sub>j</sub>), so a pair pulls when p &gt; q and pushes when p &lt; q.</p>
+  <div class="tbl"><table>
+    <tr><th></th><th>(β) attraction</th><th>(γ) repulsion</th></tr>
+    <tr><td>starts from</td><td>Σ p log(1+d²)</td><td>log Z</td></tr>
+    <tr><td>first step</td><td>derivative directly</td><td>(1/Z) · ∂Z/∂y</td></tr>
+    <tr><td>which j</td><td>neighbors only</td><td>all j ≠ i</td></tr>
+    <tr><td>kernel power</td><td>(1+d²)<sup>−1</sup></td><td>(1+d²)<sup>−2</sup>, because (x<sup>−1</sup>)′ = −x<sup>−2</sup></td></tr>
+    <tr><td>point moves</td><td>toward neighbors</td><td>away from all</td></tr>
+  </table></div>
+</section>
+
+<section id="attraction">
+  <h2><span class="n">14</span>Attraction is a sparse × dense product</h2>
+  <p>Call A<sub>ij</sub> = p<sub>ij</sub>(1+d<sub>ij</sub><sup>2</sup>)<sup>−1</sup> "how hard the spring i–j pulls". It's 0 when there's no edge. Split the bracket:</p>
+  <div class="math">F<sup>attr</sup><sub><i>i</i></sub> = Σ<sub><i>j</i></sub> A<sub><i>ij</i></sub>(y<sub><i>i</i></sub> − y<sub><i>j</i></sub>) = (Σ<sub><i>j</i></sub> A<sub><i>ij</i></sub>) y<sub><i>i</i></sub> − Σ<sub><i>j</i></sub> A<sub><i>ij</i></sub> y<sub><i>j</i></sub> = [ (D − A) Y<sup>T</sup> ]<sub><i>i</i></sub></div>
+  <p>D is the diagonal of row sums. Stack the points as the rows of an n×2 matrix Y<sup>T</sup>. Then Σ<sub>j</sub> A<sub>ij</sub>y<sub>j</sub> is "row i of A times Y<sup>T</sup>". So the whole attraction is <b>(D − A)</b>, n×n and mostly zeros (<b>sparse</b>), times <b>Y<sup>T</sup></b>, n×2 and full (<b>dense</b>).</p>
+  <p>Example with the 3 points of lesson 13: A<sub>12</sub> = 0.2·0.5 = 0.1 and A<sub>13</sub> = 0.1·0.2 = 0.02, so D<sub>11</sub> = 0.12 and row 1 of (D−A) is [0.12, −0.1, −0.02]. Times the rows of Y<sup>T</sup>: 0.12·(0,0) − 0.1·(1,0) − 0.02·(0,2) = (−0.10, −0.04) = F<sup>attr</sup><sub>1</sub>, and 4F<sup>attr</sup><sub>1</sub> = (−0.40, −0.16) as in lesson 13. ✓</p>
+  <div class="line"><pre><code>static inline void attr_row(const graph_t *W, const double *Pval,
+                            const double *Y, int64_t i, double *F) {
+  const double xi = Y[2 * i], yi = Y[2 * i + 1];
+  double fx = 0.0, fy = 0.0;
+  for (int64_t k = W-&gt;colptr[i]; k &lt; W-&gt;colptr[i + 1]; k++) {
+    int64_t j = W-&gt;row[k];
+    double dx = xi - Y[2 * j], dy = yi - Y[2 * j + 1];
+    double a = Pval[k] / (1.0 + dx * dx + dy * dy);
+    fx += a * dx;
+    fy += a * dy;
+  }
+  F[2 * i] = fx;
+  F[2 * i + 1] = fy;
+}</code></pre><p>One row of the product. The loop visits <b>only the neighbors</b> (the CSC column), never the zeros. <code>a</code> is A<sub>ij</sub>, computed <b>on the fly</b> from <code>Pval[k]</code> and the two points, used once, and forgotten. Neither A nor D − A is ever stored. The D<sub>ii</sub>y<sub>i</sub> term is hidden inside (y<sub>i</sub> − y<sub>j</sub>). Each call writes only F[2i], F[2i+1], so rows are independent: perfect for threads.</p></div>
+  <p class="key"><b>What limits its speed</b> (for the report): it's not the arithmetic, it's <b>memory</b>. <code>Y[2*j]</code> jumps to a random place for every neighbor (irregular access), and the cost of row <i>i</i> is its degree, from 1 to 3,299 in coPapersDBLP. Equal blocks of rows give unequal work, so use dynamic scheduling.</p>
+</section>
+
+<section id="direct">
+  <h2><span class="n">15</span>Repulsion the slow way: the direct O(n²) sum</h2>
+  <div class="line"><pre><code>static inline double direct_point(const double *Y, int64_t n, int64_t i,
+                                  double *fx_out, double *fy_out) {
+  const double xi = Y[2 * i], yi = Y[2 * i + 1];
+  double fx = 0.0, fy = 0.0, z = 0.0;
+  for (int64_t j = 0; j &lt; n; j++) {
+    if (j == i) continue;
+    double dx = xi - Y[2 * j], dy = yi - Y[2 * j + 1];
+    double q = 1.0 / (1.0 + dx * dx + dy * dy);
+    z += q;
+    fx += q * q * dx;
+    fy += q * q * dy;
+  }
+  *fx_out = fx;  *fy_out = fy;
+  return z;
+}</code></pre><p>For point <i>i</i>, loop over <b>every</b> other point. <code>q</code> here is the kernel (1+d²)<sup>−1</sup>, not yet divided by Z. Add it to <code>z</code>, which is this point's share of Z, and add q²·(y<sub>i</sub> − y<sub>j</sub>) to the force. <code>continue</code> skips j = i: a point does not repel itself.</p></div>
+  <div class="line"><pre><code>double direct_repulsion(const double *Y, int64_t n, double *Frep) {
+  double Z = 0.0;
+  for (int64_t i = 0; i &lt; n; i++)
+    Z += direct_point(Y, n, i, &amp;Frep[2 * i], &amp;Frep[2 * i + 1]);
+  for (int64_t t = 0; t &lt; 2 * n; t++) Frep[t] /= Z;
+  return Z;
+}</code></pre><p>Z is the sum of everybody's z. The division by Z comes <b>at the end</b>, because Z is only known after all points are done (that's the 1/Z that came out of the whole sum in lesson 13, step 4).</p></div>
+  <p>Cost: n − 1 interactions per point. k49 is 38,547² ≈ 1.5·10<sup>9</sup>, coPapersDBLP is ≈ 2.9·10<sup>11</sup>. That's why the next three lessons exist. Measured: on k49 the direct sum agrees with the reference to 1.2·10<sup>−4</sup> and Barnes–Hut is <b>29× faster</b>.</p>
+</section>
+
+<section id="quadtree">
+  <h2><span class="n">16</span>The quadtree: idea and pseudocode</h2>
+  <p>Barnes–Hut's idea: <b>far-away points look like one point.</b> To find which groups are "far enough", organize the points into a quadtree with one rule repeated: <b>if a square has more than m points, cut it into 4 equal squares and give each point to the square it falls in.</b></p>
+<pre><code>BUILD(cell):                         top-down
+  if cell has ≤ m points:  it is a LEAF, stop
+  else:
+    middle = (x0 + side/2, y0 + side/2)
+    each point: right? = x ≥ x_mid,  top? = y ≥ y_mid  → SW, SE, NW or NE
+    for each quadrant with ≥ 1 point:
+      child = that quarter-square + those points
+      BUILD(child)                   ← calls itself on a smaller square
+
+CENTER(cell):                        bottom-up
+  if leaf:  N = #points,  c = average of its points
+  else:     CENTER(each child) first
+            N = Σ N_child,   c = Σ N_child · c_child / N</code></pre>
+  <p>Every cell ends up knowing: its square (corner, side, so also its diagonal), its points, its children, whether it's a leaf, and N and the center of mass c. <b>BUILD needs the parent first; CENTER needs the children first.</b> It always stops: each split halves the side, so separate points get separated after a few splits. The only exception is identical points, which is why there's a maximum depth.</p>
+  <div class="panel">
+    <div class="meta">INTERACTIVE · 7 POINTS, m = 2 · PRESS NEXT</div>
+    <div class="row"><button id="qb-prev">Back</button><button id="qb-next">Next</button><button id="qb-reset">Restart</button><span id="qb-step" class="log"></span></div>
+    <div id="qb-text" style="min-height:4.5em;font-size:.95rem"></div>
+    <div class="svgbox" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:12px">
+      <svg id="qb-sq" viewBox="0 0 340 340" width="100%" role="img" aria-label="The cells as squares"></svg>
+      <svg id="qb-tr" viewBox="0 0 360 250" width="100%" role="img" aria-label="The same cells as a tree"></svg>
+    </div>
+    <div id="qb-stack" class="log"></div>
+  </div>
+</section>
+
+<section id="mytree">
+  <h2><span class="n">17</span>How <i>our</i> code builds the tree: Morton codes</h2>
+  <p>Our code makes the same adaptive tree as lesson 16, but with a trick that keeps every cell's points <b>next to each other in memory</b>: sort the points once, in a special order (the <b>Morton order</b>, or Z-order), then every cell is a contiguous range <code>start … start+count−1</code>.</p>
+  <h3>Step 1: bounding square</h3>
+  <p><code>tree_build</code> finds xmin, xmax, ymin, ymax. The root square starts at (xmin, ymin) with side = the larger of the two ranges.</p>
+  <h3>Step 2: a Morton code per point</h3>
+  <p><code>quantize</code> turns each coordinate into an integer: where it falls inside the root square, on a grid of 2<sup>32</sup> steps. <code>spread_bits</code> puts zeros between the bits, and <code>morton</code> <b>interleaves</b> them: y bit, x bit, y bit, x bit, … from the top. Read in pairs from the top, the code <b>is the path down the tree</b>: each pair is (top?, right?) at one depth, a number 0–3: <b>0 = SW, 1 = SE, 2 = NW, 3 = NE</b>. That's exactly what <code>quadrant(code, depth)</code> extracts.</p>
+  <p>Here are the 7 points of lesson 16 with a 3-bit grid instead of 32 (root square [0,8]), each pair written as one base-4 digit:</p>
+  <div class="tbl"><table>
+    <tr><th>Point</th><th>(x, y)</th><th>x bits</th><th>y bits</th><th>code (base 4)</th><th>meaning</th></tr>
+    <tr><td>A</td><td>(1,1)</td><td>001</td><td>001</td><td><b>0</b>03</td><td>SW → SW → NE</td></tr>
+    <tr><td>C</td><td>(3,1)</td><td>011</td><td>001</td><td><b>0</b>13</td><td>SW → SE → NE</td></tr>
+    <tr><td>B</td><td>(2,3)</td><td>010</td><td>011</td><td><b>0</b>32</td><td>SW → NE → NW</td></tr>
+    <tr><td>F</td><td>(5,2)</td><td>101</td><td>010</td><td><b>1</b>21</td><td>SE → …</td></tr>
+    <tr><td>G</td><td>(1,6)</td><td>001</td><td>110</td><td><b>2</b>21</td><td>NW → …</td></tr>
+    <tr><td>D</td><td>(6,6)</td><td>110</td><td>110</td><td><b>3</b>30</td><td>NE → …</td></tr>
+    <tr><td>E</td><td>(7,7)</td><td>111</td><td>111</td><td><b>3</b>33</td><td>NE → …</td></tr>
+  </table></div>
+  <p>The table is already <b>sorted by code</b>: A C B F G D E. The first digit groups SW {A,C,B}, SE {F}, NW {G}, NE {D,E}, which are exactly the root's children in lesson 16. Inside SW the second digit gives A (0, SW), C (1, SE), B (3, NE), exactly SW's children. <b>Sorting by Morton code puts every cell of the tree in one contiguous range, at every depth at once.</b></p>
+  <h3>Step 3: radix sort</h3>
+  <p><code>radix_sort</code> sorts the (code, index) pairs 8 bits at a time: a counting sort per byte, from the lowest byte to the highest (LSD). Passes where every code has the same byte are skipped. After it, <code>perm[s]</code> is the original index of the s-th point in Morton order, and <code>xy</code> holds the coordinates in that order, so points of one cell sit next to each other in memory too.</p>
+  <h3>Step 4: splitting a cell is a binary search</h3>
+  <p>Inside a cell the points are sorted, so its 4 quadrants are 4 consecutive blocks (0, then 1, then 2, then 3). <code>split_ranges</code> finds the block boundaries <code>lim[0..4]</code> by binary search on <code>quadrant(code, depth)</code>. Quadrant q is <code>lim[q] … lim[q+1]−1</code>. Nothing is moved or copied.</p>
+  <h3>Step 5: build_rec and the node array</h3>
+  <div class="line"><pre><code>typedef struct {
+  double  cx, cy;   // center of mass
+  double  diag2;    // (diagonal)^2
+  int32_t start;    // first point of the cell in Morton order
+  int32_t count;    // N_cell
+  int32_t first;    // index of the first child; children are contiguous
+  int16_t nchild;   // number of nonempty children; 0 means leaf
+  int16_t depth;
+} node_t;</code></pre><p>A cell doesn't store its square. It stores what the walk needs: center of mass, diagonal², and which points (<code>start</code>, <code>count</code>). The children of a cell are stored <b>next to each other</b>, so one index <code>first</code> plus <code>nchild</code> is enough.</p></div>
+  <div class="line"><pre><code>static void build_rec(tree_t *T, int32_t id) {
+  node_t c = T-&gt;node[id];
+  if (c.count &lt;= T-&gt;m || c.depth &gt;= TREE_MAXDEPTH) return;   // leaf
+  int32_t lim[5];
+  split_ranges(T, &amp;c, lim);
+  ... count nonempty quadrants (nc), reserve nc nodes at the end ...
+  for each nonempty quadrant q:
+      child.start = lim[q];  child.count = lim[q+1] - lim[q];
+      child.depth = c.depth + 1;
+      child.diag2 = c.diag2 / 4.0;      // half the side → a quarter of diag²
+  T-&gt;node[id].first = first;  T-&gt;node[id].nchild = nc;
+  for (k = 0; k &lt; nc; k++) build_rec(T, first + k);
+}</code></pre><p>This is BUILD from lesson 16. "Give each point to its quadrant" is replaced by "find the 4 ranges". Each level halves the side, so the diagonal² is divided by 4. <code>TREE_MAXDEPTH</code> = 32 matches the 32 bits per coordinate: deeper than that, the codes can't tell points apart.</p></div>
+  <h3>Step 6: centers of mass with one backward loop</h3>
+  <div class="line"><pre><code>void tree_com(tree_t *T) {
+  for (int32_t id = T-&gt;nnodes - 1; id &gt;= 0; id--) {
+    node_t *c = &amp;T-&gt;node[id];
+    ... leaf: average its points xy[start .. start+count-1]
+    ... else: Σ child.count · child.c over its nchild children
+    c-&gt;cx = sx / c-&gt;count;  c-&gt;cy = sy / c-&gt;count;
+  }
+}</code></pre><p>CENTER needs children before parents. build_rec always creates children <b>after</b> their parent in the array, so walking the array <b>backwards</b> meets every child before its parent. No recursion needed. In the 7-point example the array is root(0), SW(1), SE(2), NW(3), NE(4), SW·SW(5), SW·SE(6), SW·NE(7), and the backward loop does 7, 6, 5, 4, 3, 2, 1, 0.</p></div>
+</section>
+
+<section id="walk">
+  <h2><span class="n">18</span>The Barnes–Hut walk</h2>
+  <p>The tree is built <b>once</b>. Then every point <i>i</i> does its own walk through it, starting at the root:</p>
+  <div class="math">r<sub>cell</sub> / ‖y<sub><i>i</i></sub> − y<sub>cell</sub>‖ &lt; θ &nbsp; (r<sub>cell</sub> = the cell's diagonal, θ = 0.5)</div>
+  <ul>
+    <li><b>ratio &lt; θ, accept:</b> the cell is small for its distance. All its points act as one point of weight N<sub>cell</sub> at its center: z += N·k and force += N·k²·(y<sub>i</sub> − y<sub>cell</sub>). Stop this branch.</li>
+    <li><b>ratio ≥ θ, internal cell, open:</b> go one level down and test each <b>child</b> with the same rule. A child can be accepted even when its parent wasn't, because it's smaller.</li>
+    <li><b>ratio ≥ θ, leaf:</b> nothing left to open, so add its points one by one, exactly, skipping <i>i</i> itself.</li>
+  </ul>
+  <p>Individual points are used <b>only at leaves</b>. θ = 0 never accepts, which gives the exact O(n²) sum. A larger θ is faster and less accurate.</p>
+  <div class="line"><pre><code>static inline double bh_point(const tree_t *T, int32_t s, double theta2,
+                              double *fx_out, double *fy_out) {
+  const double xi = T-&gt;xy[2 * s], yi = T-&gt;xy[2 * s + 1];
+  double fx = 0.0, fy = 0.0, z = 0.0;
+  int32_t stack[4 * TREE_MAXDEPTH + 8];
+  int sp = 0;
+  stack[sp++] = 0;                              // push the root</code></pre><p>The walk keeps a <b>to-do list</b> of cells (a stack) instead of calling itself. Each opened cell adds at most 4 children, and the depth is at most 32, so a fixed array is enough.</p></div>
+  <div class="line"><pre><code>  while (sp &gt; 0) {
+    const node_t *c = &amp;T-&gt;node[stack[--sp]];    // pop
+    double dx = xi - c-&gt;cx, dy = yi - c-&gt;cy;
+    double d2 = dx * dx + dy * dy;
+    if (c-&gt;diag2 &lt; theta2 * d2) {              // far: one body
+      double q = 1.0 / (1.0 + d2), nq = c-&gt;count * q;
+      z += nq;  fx += nq * q * dx;  fy += nq * q * dy;</code></pre><p><b>Accept.</b> diag/d &lt; θ is written squared, diag² &lt; θ²·d², so there's no square root per cell. <code>nq</code> = N·k, and <code>nq*q</code> = N·k².</p></div>
+  <div class="line"><pre><code>    } else if (c-&gt;nchild == 0) {                // near leaf: direct
+      for (int32_t t = c-&gt;start; t &lt; c-&gt;start + c-&gt;count; t++) {
+        if (t == s) continue;
+        ... q = 1/(1+d²);  z += q;  fx += q*q*ex;  fy += q*q*ey;
+      }
+    } else {                                    // near cell: open
+      for (int k = 0; k &lt; c-&gt;nchild; k++) stack[sp++] = c-&gt;first + k;
+    }
+  }
+  *fx_out = fx;  *fy_out = fy;
+  return z;
+}</code></pre><p><b>Leaf:</b> exact sum, skipping the point itself (<code>t == s</code>). <b>Internal:</b> push the children. The loop ends when the stack is empty.</p></div>
+  <p class="key"><b>Self-interaction:</b> the README lists "a forgotten self-interaction" as a classic bug. Our code never checks "does this cell contain <i>i</i>?" before accepting. That's safe <b>only because θ &lt; 1</b>: <i>i</i> and the center of mass are both inside the cell, so their distance is at most the diagonal, and diag/d ≥ 1 &gt; θ. Be ready to say this in class. If someone asks you to try θ = 1.2, a containment check (<code>start ≤ s &lt; start + count</code>) is needed.</p>
+  <div class="line"><pre><code>double bh_repulsion(const tree_t *T, double theta, double *Frep) {
+  double Z = 0.0;
+  for (int32_t s = 0; s &lt; T-&gt;n; s++) {          // points in Morton order
+    double fx, fy;
+    Z += bh_point(T, s, theta * theta, &amp;fx, &amp;fy);
+    Frep[2 * T-&gt;perm[s]] = fx;  Frep[2 * T-&gt;perm[s] + 1] = fy;
+  }
+  for (int64_t t = 0; t &lt; 2 * T-&gt;n; t++) Frep[t] /= Z;
+  return Z;
+}</code></pre><p>Same shape as the direct version: sum the z's, write each force back at the point's <b>original</b> index (<code>perm[s]</code>), divide by Z at the end. The points go in Morton order on purpose: neighbors in that order walk almost the same cells, so those cells are still in the cache.</p></div>
+  <div class="panel">
+    <div class="meta">INTERACTIVE · 300 POINTS · CLICK A POINT, MOVE θ AND m</div>
+    <div class="row"><label for="bh-th">θ</label><input type="range" id="bh-th" min="0" max="1.5" step="0.05" value="0.5"><span id="bh-tho" style="font-family:var(--f-mono);min-width:3em">0.50</span></div>
+    <div class="row"><label for="bh-m">m</label><input type="range" id="bh-m" min="1" max="32" step="1" value="4"><span id="bh-mo" style="font-family:var(--f-mono);min-width:3em">4</span></div>
+    <div class="stats">
+      <div class="stat"><div class="l">Interactions</div><div class="v" id="bh-ni">0</div></div>
+      <div class="stat"><div class="l">Direct would be</div><div class="v">299</div></div>
+      <div class="stat"><div class="l">Error in z<sub>i</sub></div><div class="v" id="bh-ez">0</div></div>
+      <div class="stat"><div class="l">Error in force</div><div class="v" id="bh-ef">0</div></div>
+    </div>
+    <div class="svgbox"><svg id="bh-cv" viewBox="0 0 400 400" width="100%" style="max-width:460px;cursor:crosshair" role="img" aria-label="Quadtree with accepted cells and direct points for the chosen point"></svg></div>
+    <div class="log">Violet cells: accepted (one interaction each). Orange dots: added one by one. Blue: the chosen point.</div>
+  </div>
+</section>
+
+<section id="choose-m">
+  <h2><span class="n">19</span>Choosing m (and adaptive vs fixed)</h2>
+  <p><b>Our tree is adaptive</b>: a cell splits only while it has more than m points (the first line of <code>build_rec</code>). The README's other option, <b>fixed depth</b>, cuts the root into a 2<sup>L</sup>×2<sup>L</sup> grid and keeps every level. That's easier to build in parallel, but clustered points crowd a few leaves while most stay empty. Adaptive is safer for the unseen million-node graphs the README warns about.</p>
+  <p>m trades two kinds of walk work. <b>Small m</b> gives a deep tree with many cell tests (pointer chasing, cache misses). <b>Large m</b> gives big leaves with long exact loops. A first sweep (sequential, on a 2-core cloud machine, best of 3; seconds for build + centers + walk):</p>
+  <div class="tbl"><table>
+    <tr><th>m</th><th>1</th><th>2</th><th>4</th><th>8</th><th>16</th><th>32</th><th>64</th></tr>
+    <tr><td>k49</td><td>0.100</td><td>0.120</td><td>0.083</td><td>0.081</td><td><b>0.076</b></td><td>0.077</td><td>0.099</td></tr>
+    <tr><td>com-Amazon</td><td>1.40</td><td>1.13</td><td>1.06</td><td>1.20</td><td><b>0.94</b></td><td>0.95</td><td>1.15</td></tr>
+  </table></div>
+  <p>Error barely changes with m (F<sup>rep</sup> stays ≈ 9·10<sup>−3</sup> on k49, 8·10<sup>−3</sup> on Amazon). That's why <code>main.c</code> defaults to <b>m = 16</b>. These are noisy numbers from a small machine; <b>redo the sweep on the Threadripper</b> for the report.</p>
+  <h3>Does m change with the number of threads?</h3>
+  <p>Mostly no: each thread walks its own points through the same tree, so the best m per thread stays about the same. It can shift a little: with 32 threads sharing caches and memory bandwidth, a smaller tree (larger m) may help, and if build/centers scale worse than the walk, a larger m (fewer cells) helps too.</p>
+  <p class="key"><b>Method:</b> sweep m ∈ {1, 2, 4, 8, 16, 32, 64} at p = 1 and p = 32 (also 16 = one thread per core) on k49 and com-Amazon. Plot tree time vs m. Then <b>pick one m and keep it for every speedup number</b>: speedup = T(1, m) / T(p, m) with the same m, or part of the "speedup" would come from a different algorithm. Prefer an m in the flat part of the curve over a sharp minimum.</p>
+</section>
+
 <section id="reading">
-  <h2><span class="n">10</span>Where to start reading</h2>
+  <h2><span class="n">20</span>Where to start reading</h2>
   <div class="tbl"><table>
     <tr><th>Stage</th><th>Read</th><th>Why</th></tr>
     <tr><td>1. Data</td><td><code>starter/data.h</code> (34 lines), <code>starter/readdata.c</code> (25 lines)</td><td>The structs every file uses; the smallest complete program. Run <code>./readdata ../data/k49_norm_10NN</code>.</td></tr>
     <tr><td>2. Big picture</td><td><code>src/main.c</code> function <code>main</code> (line 73), mostly lines 113–135; skim <code>src/tsne.h</code></td><td>The four steps called in order, each with a stopwatch.</td></tr>
-    <tr><td>3. Math</td><td><code>src/tsne_seq.c</code> (the loops) with <code>src/kernels.h</code> (one item)</td><td>Step 1: <code>compute_P</code> line 12 → <code>row_conditional</code> line 28 ✅. Next: <code>find_entry</code>, <code>symmetrize_col</code> line 71.</td></tr>
+    <tr><td>3. Math</td><td><code>src/tsne_seq.c</code> (the loops) with <code>src/kernels.h</code> (one item)</td><td>Step 1: <code>compute_P</code> line 12 → <code>row_conditional</code> line 28 ✅ → <code>find_entry</code>, <code>symmetrize_col</code> ✅ (lesson 10) → <code>attr_row</code> ✅ (14) → <code>tree_build</code>, <code>build_rec</code>, <code>tree_com</code> ✅ (17) → <code>bh_point</code>, <code>bh_repulsion</code> ✅ (18).</td></tr>
   </table></div>
-  <p>Skip for now: <code>radix_sort</code>, <code>spread_bits</code>, <code>quantize</code>, <code>morton</code> (tree tricks, later), <code>write_var</code>/<code>save</code> (file output), the <code>getopt</code> option parsing.</p>
+  <p>The tree tricks (<code>radix_sort</code>, <code>spread_bits</code>, <code>quantize</code>, <code>morton</code>, <code>split_ranges</code>) are explained in lesson 17. Still safe to skip: <code>write_var</code>/<code>save</code> (file output) and the <code>getopt</code> option parsing.</p>
   <p class="key">Tip: break things on purpose. Set <code>BISECT_TOL</code> to <code>1e-2</code>, run <code>make &amp;&amp; ./bin/tsne_seq data/k49_norm_10NN -o -</code>, watch the β error grow, then change it back.</p>
 </section>
 
 <section id="laptop">
-  <h2><span class="n">11</span>Working from the laptop</h2>
+  <h2><span class="n">21</span>Working from the laptop</h2>
   <p>On the main computer, save to GitHub:</p>
 <pre><code>cd ~/parallel-processing-task-1 &amp;&amp; git add Makefile .gitignore src results notes
 git commit -m "Sequential t-SNE gradient"
@@ -346,7 +690,7 @@ make &amp;&amp; ./bin/tsne_seq data/k49_norm_10NN</code></pre>
 </section>
 
 <section id="check">
-  <h2><span class="n">12</span>Check yourself</h2>
+  <h2><span class="n">22</span>Check yourself</h2>
   <details><summary>In the 5-node CSC example, what are colptr[3] and colptr[4], and the degree of node 3?</summary><p>colptr[3] = 8, colptr[4] = 10, so the degree is 10 − 8 = 2 (neighbors 1 and 4).</p></details>
   <details><summary>A node has 6 neighbors. What is its β, and why?</summary><p>β = 0. u = 10 ≥ 6, so the node can't listen to more than it has: equal shares, 1/6 each.</p></details>
   <details><summary>Why <code>1.0 / (double)d</code> and not <code>1 / d</code>?</summary><p>With two integers C does integer division: 1 / 4 = 0. The cast makes it a decimal division: 0.25.</p></details>
@@ -354,9 +698,18 @@ make &amp;&amp; ./bin/tsne_seq data/k49_norm_10NN</code></pre>
   <details><summary>In the 4-neighbor example with u = 2, the first test gave e<sup>H</sup> ≈ 3.2. Which fence moved, and what was the next β?</summary><p>Too many neighbors, so β was too small: lo = 1. hi was still unknown, so β doubled to 2.</p></details>
   <details><summary>Degree 50, answer β = 13. How many doublings before hi is set?</summary><p>Tests 1, 2, 4, 8 are too small; 16 is the first overshoot. So hi = 16 is set at the 5th test, after 4 doublings.</p></details>
   <details><summary>Why can bisection be used at all?</summary><p>Because H always decreases as β grows. One test then tells you which side of the answer you're on.</p></details>
+  <details><summary>Why do we divide by 2n when symmetrizing?</summary><p>Each of the n rows of cond adds up to 1, so the n rows together add up to n, and adding the mirror gives 2n. Dividing by 2n makes all of P add up to 1, like Q.</p></details>
+  <details><summary>Two unrelated points (no edge) sit on top of each other. Their pair is not in the KL sum. Why is the picture still penalized?</summary><p>Their kernel k ≈ 1 makes Z bigger, so every q, including the q of real edges, gets smaller, and those edge terms p·log(p/q) grow. That's the repulsion, coming from log Z.</p></details>
+  <details><summary>Where does the 4 in ∂C/∂y<sub>i</sub> = 4(F<sup>attr</sup> − F<sup>rep</sup>) come from?</summary><p>2 × 2: every pair appears twice in the sum over i ≠ j (as (i,j) and (j,i)), and the derivative of d² = ‖y<sub>i</sub> − y<sub>j</sub>‖² is 2(y<sub>i</sub> − y<sub>j</sub>).</p></details>
+  <details><summary>Why is the repulsion kernel squared, (1+d²)<sup>−2</sup>?</summary><p>It comes from differentiating Z, which contains (1+d²)<sup>−1</sup>. The derivative of x<sup>−1</sup> is −x<sup>−2</sup>.</p></details>
+  <details><summary>Why is the attraction called a sparse × dense product?</summary><p>F<sup>attr</sup> = (D − A) Y<sup>T</sup>, where D − A is n×n and almost all zeros (only edges), and Y<sup>T</sup> is n×2 and full. attr_row computes one row of it, visiting only the neighbors and computing A<sub>ij</sub> on the fly.</p></details>
+  <details><summary>What does the Morton code of a point tell you about the tree?</summary><p>Its bit pairs from the top are the quadrant (0 SW, 1 SE, 2 NW, 3 NE) at depth 1, 2, 3, …: the path from the root down to the point's leaf. Sorting by code puts every cell's points in one contiguous range.</p></details>
+  <details><summary>Why can tree_com just loop backwards over the nodes?</summary><p>build_rec always stores children after their parent, so a backward loop meets every child before its parent: bottom-up order with no recursion.</p></details>
+  <details><summary>bh_point never checks whether a cell contains point s before accepting it. Why is that safe here, and when would it break?</summary><p>Point s and the center of mass are both inside the cell, so their distance is at most the diagonal, and diag/d ≥ 1 &gt; θ = 0.5: never accepted. With θ ≥ 1 it could accept its own cell and add a self-interaction; then you'd need the check start ≤ s &lt; start + count.</p></details>
+  <details><summary>You measure speedup with m = 16 for 1 thread and m = 32 for 32 threads. What's wrong?</summary><p>Part of the "speedup" would come from a different tree, not from parallelism. Use the same m for T(1) and T(p).</p></details>
 </section>
 
-<p class="meta">Next lessons: symmetrization (find_entry, symmetrize_col) → attraction (sparse × dense) → quadtree and Barnes–Hut.</p>
+<p class="meta">Next lessons: the parallel versions (OpenMP, Pthreads, OpenCilk): what each phase needs, scheduling, and what limits the speedup.</p>
 </div>
 
 <script>
@@ -452,5 +805,87 @@ mk(fs,'circle',{cx:240,cy:374,r:6,style:'fill:var(--warm)'});
 mk(fs,'text',{x:252,y:374,'dominant-baseline':'central',class:'sm'},'β too small, raise lo');
 mk(fs,'circle',{cx:430,cy:374,r:6,style:'fill:var(--violet)'});
 mk(fs,'text',{x:442,y:374,'dominant-baseline':'central',class:'sm'},'β too big, lower hi');
+})();
+</script>
+<script>
+(function(){
+const NS='http://www.w3.org/2000/svg';
+/* ---- lesson 16: quadtree build stepper ---- */
+const PT={A:[1,1],B:[2,3],C:[3,1],D:[6,6],E:[7,7],F:[5,2],G:[1,6]};
+const N=[
+{n:'root',x0:0,y0:0,s:8,p:'ABCDEFG',leaf:0,tx:180,ty:30,par:-1,c:[3.571,3.714]},
+{n:'SW',x0:0,y0:0,s:4,p:'ABC',leaf:0,tx:60,ty:115,par:0,c:[2,1.667]},
+{n:'SE',x0:4,y0:0,s:4,p:'F',leaf:1,tx:150,ty:115,par:0,c:[5,2]},
+{n:'NW',x0:0,y0:4,s:4,p:'G',leaf:1,tx:230,ty:115,par:0,c:[1,6]},
+{n:'NE',x0:4,y0:4,s:4,p:'DE',leaf:1,tx:310,ty:115,par:0,c:[6.5,6.5]},
+{n:'SW·SW',x0:0,y0:0,s:2,p:'A',leaf:1,tx:30,ty:205,par:1,c:[1,1]},
+{n:'SW·SE',x0:2,y0:0,s:2,p:'C',leaf:1,tx:85,ty:205,par:1,c:[3,1]},
+{n:'SW·NE',x0:2,y0:2,s:2,p:'B',leaf:1,tx:140,ty:205,par:1,c:[2,3]}];
+const QC={SW:'var(--good)',SE:'var(--warm)',NW:'var(--violet)',NE:'var(--accent)'};
+const ALL=[0,1,2,3,4,5,6,7];
+const T=[
+{cr:[0],cur:0,stk:'root',t:'<b>Root.</b> 7 points, m = 2. They go from x = 1 to 7 and y = 1 to 7, so take the square [0, 8] × [0, 8]. All 7 points belong to it.'},
+{cr:[0],cur:0,split:0,stk:'BUILD(root)',t:'<b>BUILD(root).</b> N = 7 &gt; m = 2, so split. Middle = (4, 4). Right if x ≥ 4, top if y ≥ 4.<br>A, B, C → SW · F → SE · G → NW · D, E → NE'},
+{cr:[0,1,2,3,4],cur:0,stk:'BUILD(root)',t:'All 4 quadrants got points, so make 4 children: SW {A,B,C}, SE {F}, NW {G}, NE {D,E}. Now BUILD each child, starting with SW.'},
+{cr:[0,1,2,3,4],cur:1,split:1,stk:'BUILD(root) → BUILD(SW)',t:'<b>BUILD(SW).</b> N = 3 &gt; 2, so split. Middle = (2, 2).<br>A(1,1) → SW · C(3,1) → SE · B(2,3) → NE · nobody in NW'},
+{cr:ALL,cur:1,stk:'BUILD(root) → BUILD(SW)',t:'NW got no points, so <b>no child</b> for it. Make 3 children and BUILD each.'},
+{cr:ALL,cur:5,stk:'root → SW → BUILD(SW·SW)',t:'<b>BUILD(SW·SW).</b> N = 1 ≤ 2, so it is a <b>leaf</b>. Return.'},
+{cr:ALL,cur:6,stk:'root → SW → BUILD(SW·SE)',t:'<b>BUILD(SW·SE).</b> N = 1, leaf. Return.'},
+{cr:ALL,cur:7,stk:'root → SW → BUILD(SW·NE)',t:'<b>BUILD(SW·NE).</b> N = 1, leaf. SW is finished, so go back up to root.'},
+{cr:ALL,cur:2,stk:'root → BUILD(SE)',t:'Back in root, next child. <b>BUILD(SE).</b> N = 1, leaf.'},
+{cr:ALL,cur:3,stk:'root → BUILD(NW)',t:'<b>BUILD(NW).</b> N = 1, leaf.'},
+{cr:ALL,cur:4,stk:'root → BUILD(NE)',t:'<b>BUILD(NE).</b> N = 2 ≤ 2, leaf. (Split only when N is <i>more</i> than m.)'},
+{cr:ALL,cur:-1,stk:'(done)',t:'<b>Tree finished.</b> 8 cells, 6 leaves, depth 2. Every point is in exactly one leaf; no leaf has more than 2 points.'},
+{cr:ALL,cur:-1,com:[2,3,4,5,6,7],stk:'CENTER: leaves',t:'<b>CENTER, leaves first:</b> average their own points. SW·SW = (1,1), SW·SE = (3,1), SW·NE = (2,3), SE = (5,2), NW = (1,6), NE = (6.5, 6.5).'},
+{cr:ALL,cur:1,com:[1,2,3,4,5,6,7],stk:'CENTER: SW',t:'<b>CENTER(SW)</b> from its children: N = 3, c = (1·(1,1) + 1·(3,1) + 1·(2,3)) / 3 = (2, 1.667).'},
+{cr:ALL,cur:0,com:ALL,stk:'CENTER: root',t:'<b>CENTER(root):</b> N = 7, c = (3·(2, 1.667) + 1·(5,2) + 1·(1,6) + 2·(6.5,6.5)) / 7 = (25, 26)/7 = (3.571, 3.714). Same as averaging all 7 points.'}];
+const S=40,X=v=>10+v*S,Yv=v=>330-v*S;let s=0;
+function quad(p,c){const h=c.s/2;return (p[1]>=c.y0+h?'N':'S')+(p[0]>=c.x0+h?'E':'W')}
+function qdraw(){const t=T[s];document.getElementById('qb-step').textContent=`step ${s+1} of ${T.length}`;document.getElementById('qb-text').innerHTML=t.t;
+let q='';for(let v=0;v<=8;v++)q+=`<line x1="${X(v)}" y1="${Yv(0)}" x2="${X(v)}" y2="${Yv(8)}" style="stroke:var(--line)" stroke-width="0.4"/><line x1="${X(0)}" y1="${Yv(v)}" x2="${X(8)}" y2="${Yv(v)}" style="stroke:var(--line)" stroke-width="0.4"/>`;
+t.cr.forEach(i=>{const c=N[i],cur=i===t.cur;q+=`<rect x="${X(c.x0)}" y="${Yv(c.y0+c.s)}" width="${c.s*S}" height="${c.s*S}" style="fill:${cur?'var(--warm-soft)':'transparent'};stroke:${cur?'var(--warm)':'var(--muted)'}" stroke-width="${cur?2:1}"/>`});
+if(t.split!==undefined){const c=N[t.split],h=c.s/2;q+=`<line x1="${X(c.x0+h)}" y1="${Yv(c.y0)}" x2="${X(c.x0+h)}" y2="${Yv(c.y0+c.s)}" style="stroke:var(--warm)" stroke-width="1.5" stroke-dasharray="5 4"/><line x1="${X(c.x0)}" y1="${Yv(c.y0+h)}" x2="${X(c.x0+c.s)}" y2="${Yv(c.y0+h)}" style="stroke:var(--warm)" stroke-width="1.5" stroke-dasharray="5 4"/>`}
+if(t.com)t.com.forEach(i=>{const c=N[i];q+=`<circle cx="${X(c.c[0])}" cy="${Yv(c.c[1])}" r="${4+c.p.length}" style="fill:none;stroke:var(--violet)" stroke-width="1.5"/>`});
+Object.entries(PT).forEach(([k,p])=>{let col='var(--fg)';if(t.split!==undefined){const c=N[t.split];if(c.p.includes(k))col=QC[quad(p,c)]}q+=`<circle cx="${X(p[0])}" cy="${Yv(p[1])}" r="4.5" style="fill:${col}"/><text x="${X(p[0])+7}" y="${Yv(p[1])-6}" style="fill:${col}">${k}</text>`});
+document.getElementById('qb-sq').innerHTML=q;
+let r='';t.cr.forEach(i=>{const c=N[i];if(c.par>=0&&t.cr.includes(c.par)){const p=N[c.par];r+=`<line x1="${p.tx}" y1="${p.ty+15}" x2="${c.tx}" y2="${c.ty-15}" style="stroke:var(--muted)" stroke-width="1"/>`}});
+t.cr.forEach(i=>{const c=N[i],cur=i===t.cur,w=i>=5?50:66;const f=cur?'var(--warm-soft)':c.leaf?'var(--good-soft)':'var(--accent-soft)',st=cur?'var(--warm)':c.leaf?'var(--good)':'var(--accent)';
+const lab=c.leaf?`${c.n.split('·').pop()}: ${c.p.split('').join(',')}`:`${c.n} N=${c.p.length}`;
+r+=`<rect x="${c.tx-w/2}" y="${c.ty-15}" width="${w}" height="30" rx="6" style="fill:${f};stroke:${st}" stroke-width="${cur?1.5:0.8}"/><text x="${c.tx}" y="${c.ty}" text-anchor="middle" dominant-baseline="central" style="font-size:11px">${lab}</text>`;
+if(t.com&&t.com.includes(i))r+=`<text x="${c.tx}" y="${c.ty+26}" text-anchor="middle" style="font-size:10px;fill:var(--violet)">(${c.c[0]}, ${c.c[1]})</text>`});
+document.getElementById('qb-tr').innerHTML=r;document.getElementById('qb-stack').textContent='call stack: '+t.stk}
+document.getElementById('qb-next').onclick=()=>{if(s<T.length-1){s++;qdraw()}};
+document.getElementById('qb-prev').onclick=()=>{if(s>0){s--;qdraw()}};
+document.getElementById('qb-reset').onclick=()=>{s=0;qdraw()};
+qdraw();
+
+/* ---- lesson 18: Barnes-Hut walk explorer ---- */
+let seed=11;const rnd=()=>{seed=(seed*16807)%2147483647;return(seed-1)/2147483646};
+const gs=()=>{let u=0;while(!u)u=rnd();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*rnd())};
+const P=[];[[2.5,7.2,0.7,90],[7.2,6.8,0.5,70],[5.5,2.6,0.9,90]].forEach(([x,y,sd,c])=>{for(let k=0;k<c;k++)P.push([Math.min(9.95,Math.max(0.05,x+sd*gs())),Math.min(9.95,Math.max(0.05,y+sd*gs()))])});
+while(P.length<300)P.push([0.1+9.8*rnd(),0.1+9.8*rnd()]);
+const n=P.length,SC=40,BX=v=>v*SC,BY=v=>400-v*SC;let sel=0;
+function build(m){const mk=(x0,y0,sd,idx,dep)=>{const nd={x0,y0,s:sd,idx,ch:null,N:idx.length};if(idx.length>m&&dep<14){const h=sd/2,q=[[],[],[],[]];idx.forEach(j=>q[(P[j][0]>=x0+h?1:0)+(P[j][1]>=y0+h?2:0)].push(j));nd.ch=q.map((qq,r)=>qq.length?mk(x0+(r&1)*h,y0+(r>>1)*h,h,qq,dep+1):null).filter(Boolean)}
+if(nd.ch){nd.cx=nd.ch.reduce((a,c)=>a+c.N*c.cx,0)/nd.N;nd.cy=nd.ch.reduce((a,c)=>a+c.N*c.cy,0)/nd.N}else{nd.cx=idx.reduce((a,j)=>a+P[j][0],0)/nd.N;nd.cy=idx.reduce((a,j)=>a+P[j][1],0)/nd.N}return nd};return mk(0,0,10,[...Array(n).keys()],0)}
+function cells(nd,out){out.push(nd);if(nd.ch)nd.ch.forEach(c=>cells(c,out));return out}
+function bdraw(){const th=+document.getElementById('bh-th').value,m=+document.getElementById('bh-m').value;
+document.getElementById('bh-tho').textContent=th.toFixed(2);document.getElementById('bh-mo').textContent=m;
+const tree=build(m),cl=cells(tree,[]),yi=P[sel];let acc=[],dir=[],zb=0,fx=0,fy=0;const st=[tree];
+while(st.length){const c=st.pop();const inside=c.idx.includes(sel);const dx=yi[0]-c.cx,dy=yi[1]-c.cy,d=Math.hypot(dx,dy);
+if(!inside&&c.s*Math.SQRT2<th*d){acc.push(c);const k=1/(1+d*d);zb+=c.N*k;fx+=c.N*k*k*dx;fy+=c.N*k*k*dy}
+else if(c.ch)c.ch.forEach(x=>st.push(x));
+else c.idx.forEach(j=>{if(j===sel)return;dir.push(j);const ex=yi[0]-P[j][0],ey=yi[1]-P[j][1],k=1/(1+ex*ex+ey*ey);zb+=k;fx+=k*k*ex;fy+=k*k*ey})}
+let ze=0,gx=0,gy=0;for(let j=0;j<n;j++){if(j===sel)continue;const ex=yi[0]-P[j][0],ey=yi[1]-P[j][1],k=1/(1+ex*ex+ey*ey);ze+=k;gx+=k*k*ex;gy+=k*k*ey}
+let g=cl.map(c=>`<rect x="${BX(c.x0)}" y="${BY(c.y0+c.s)}" width="${c.s*SC}" height="${c.s*SC}" style="fill:transparent;stroke:var(--line)" stroke-width="0.6"/>`).join('');
+g+=acc.map(c=>`<rect x="${BX(c.x0)}" y="${BY(c.y0+c.s)}" width="${c.s*SC}" height="${c.s*SC}" style="fill:var(--violet);fill-opacity:.22;stroke:var(--violet)" stroke-width="0.8"/><circle cx="${BX(c.cx)}" cy="${BY(c.cy)}" r="${Math.min(2+Math.sqrt(c.N),8)}" style="fill:var(--violet)"/>`).join('');
+const ds=new Set(dir);g+=P.map((p,j)=>j===sel?'':`<circle cx="${BX(p[0])}" cy="${BY(p[1])}" r="${ds.has(j)?3:1.8}" style="fill:${ds.has(j)?'var(--warm)':'var(--muted)'}"/>`).join('');
+g+=`<circle cx="${BX(yi[0])}" cy="${BY(yi[1])}" r="6" style="fill:var(--accent);stroke:var(--fg)" stroke-width="1"/>`;
+document.getElementById('bh-cv').innerHTML=g;
+document.getElementById('bh-ni').textContent=acc.length+dir.length;
+document.getElementById('bh-ez').textContent=(Math.abs(zb-ze)/ze*100).toFixed(2)+'%';
+document.getElementById('bh-ef').textContent=(Math.hypot(fx-gx,fy-gy)/Math.hypot(gx,gy)*100).toFixed(2)+'%'}
+document.getElementById('bh-th').oninput=bdraw;document.getElementById('bh-m').oninput=bdraw;
+document.getElementById('bh-cv').addEventListener('click',e=>{const r=e.currentTarget.getBoundingClientRect();const x=(e.clientX-r.left)*400/r.width/SC,y=(400-(e.clientY-r.top)*400/r.height)/SC;let b=0,bd=1e9;P.forEach((p,j)=>{const d=(p[0]-x)**2+(p[1]-y)**2;if(d<bd){bd=d;b=j}});sel=b;bdraw()});
+bdraw();
 })();
 </script>
