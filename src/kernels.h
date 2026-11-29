@@ -29,15 +29,16 @@ static inline double row_conditional(const graph_t *W, int64_t i, double u,
                                      double *cond, double *r) {
   const int64_t a = W->colptr[i], b = W->colptr[i + 1], d = b - a;
   if (d == 0) return 0.0;
-  double wmax = W->val[a], wmin = W->val[a];
+  double wmax = W->val[a], wmin = W->val[a]; // find max and min weights in each colum 
   for (int64_t k = a; k < b; k++) {
-    if (W->val[k] > wmax) wmax = W->val[k];
+    if (W->val[k] > wmax) wmax = W->val[k]; 
     if (W->val[k] < wmin) wmin = W->val[k];
   }
   if (u >= (double)d || wmin == wmax) {          /* uniform row */
     for (int64_t k = a; k < b; k++) cond[k] = 1.0 / (double)d;
-    return 0.0;
+    return 0.0;     // exit early if uniform row
   }
+  
   for (int64_t k = a; k < b; k++) r[k - a] = log(W->val[k] / wmax);
   const double target = log(u);                  /* here u < d */
   double beta = 1.0, lo = 0.0, hi = INFINITY, S = 1.0;
