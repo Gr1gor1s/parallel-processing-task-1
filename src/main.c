@@ -109,7 +109,7 @@ int main(int argc, char **argv) {
   double Z = 0.0;
   /* best (minimum) time of each phase over the repetitions */
   double tP = 1e30, tA = 1e30, tB = 1e30, tC = 1e30, tW = 1e30, tG = 1e30;
-  int32_t nnodes = 0;
+  int32_t ncells = 0;
 
   for (int rep = 0; rep < reps; rep++) {
     double t0 = now();
@@ -126,7 +126,7 @@ int main(int argc, char **argv) {
     double t5 = now();
     gradient(n, Fattr, Frep, grad);
     double t6 = now();
-    nnodes = T.nnodes;
+    ncells = T.ncells;
     tree_free(&T);
     if (t1 - t0 < tP) tP = t1 - t0;
     if (t2 - t1 < tA) tA = t2 - t1;
@@ -144,7 +144,7 @@ int main(int argc, char **argv) {
 
   printf("%s on %s: n = %lld, nnz = %lld, u = %g, theta = %g, p = %d, "
          "m = %d, cells = %d\n", impl_name, gname, (long long)n,
-         (long long)W.nnz, S.u, S.theta, nthreads, m, nnodes);
+         (long long)W.nnz, S.u, S.theta, nthreads, m, ncells);
   printf("  time [s]  P %.4f | attr %.4f | build %.4f | com %.4f | "
          "walk %.4f | grad %.4f | total %.4f\n",
          tP, tA, tB, tC, tW, tG, tP + tA + tB + tC + tW + tG);

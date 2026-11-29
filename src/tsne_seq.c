@@ -1,7 +1,6 @@
 /* tsne_seq.c -- the sequential reference implementation. */
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include "kernels.h"
 
 int nthreads = 1;
@@ -33,62 +32,42 @@ void attraction(const graph_t *W, const double *Pval, const double *Y,
 
 /* ---- Step 3a: tree construction --------------------------------------- */
 
-/* LSD radix sort of (key, index) pairs, 8 bits per pass. Passes where
- * every key has the same digit are skipped. */
-static void radix_sort(uint64_t *key, int32_t *idx, int64_t n) {
-  uint64_t *k2 = malloc(n * sizeof *k2);
-  int32_t *i2 = malloc(n * sizeof *i2);
-  for (int shift = 0; shift < 64; shift += 8) {
-    int64_t cnt[257] = {0};
-    for (int64_t t = 0; t < n; t++) cnt[((key[t] >> shift) & 255) + 1]++;
-    int skip = 0;
-    for (int b = 1; b <= 256; b++) if (cnt[b] == n) skip = 1;
-    if (skip) continue;
-    for (int b = 0; b < 256; b++) cnt[b + 1] += cnt[b];
-    for (int64_t t = 0; t < n; t++) {
-      int64_t pos = cnt[(key[t] >> shift) & 255]++;
-      k2[pos] = key[t];
-      i2[pos] = idx[t];
-    }
-    memcpy(key, k2, n * sizeof *key);
-    memcpy(idx, i2, n * sizeof *idx);
-  }
-  free(k2);
-  free(i2);
-}
-
-static void reserve_nodes(tree_t *T, int32_t extra) {
-  if (T->nnodes + extra <= T->cap) return;
-  while (T->nnodes + extra > T->cap) T->cap *= 2;
-  T->node = realloc(T->node, (size_t)T->cap * sizeof *T->node);
+static void reserve_cells(tree_t *T, int32_t extra) {
+  if (T->ncells + extra <= T->cap) return;
+  while (T->ncells + extra > T->cap) T->cap *= 2;
+  T->cell = realloc(T->cell, (size_t)T->cap * sizeof *T->cell);
 }
 
 /* Split cell `id` into its nonempty quadrants, recursively, while it
  * holds more than m points. Siblings are stored contiguously and after
- * their parent, so a reverse sweep over the nodes is a bottom-up order. */
+ * their parent, so a reverse sweep over the cells is a bottom-up order. */
 static void build_rec(tree_t *T, int32_t id) {
-  node_t c = T->node[id];
+  cell_t c = T->cell[id];            /* a copy: reserve_cells may move T->cell */
   if (c.count <= T->m || c.depth >= TREE_MAXDEPTH) return;   /* leaf */
   int32_t lim[5];
-  split_ranges(T, &c, lim);
+  split_cell(T, &c, lim);
   int nc = 0;
   for (int q = 0; q < 4; q++) nc += lim[q + 1] > lim[q];
-  reserve_nodes(T, nc);
-  int32_t first = T->nnodes;
-  T->nnodes += nc;
+  reserve_cells(T, nc);
+  int32_t first = T->ncells;
+  T->ncells += nc;
+  const double half = c.side / 2;
   for (int q = 0, k = 0; q < 4; q++) {
-    if (lim[q + 1] == lim[q]) continue;
-    node_t *ch = &T->node[first + k++];
+    if (lim[q + 1] == lim[q]) continue;   /* empty quadrant: no cell */
+    cell_t *ch = &T->cell[first + k++];
+    ch->x0 = c.x0 + (q & 1) * half;       /* q = 1, 3: right half */
+    ch->y0 = c.y0 + (q >> 1) * half;      /* q = 2, 3: top half   */
+    ch->side = half;
+    ch->diag2 = c.diag2 / 4.0;            /* half the side each level */
     ch->start = lim[q];
     ch->count = lim[q + 1] - lim[q];
     ch->depth = c.depth + 1;
-    ch->diag2 = c.diag2 / 4.0;            /* half the side each level */
     ch->nchild = 0;
     ch->first = -1;
     ch->cx = ch->cy = 0.0;
   }
-  T->node[id].first = first;
-  T->node[id].nchild = nc;
+  T->cell[id].first = first;
+  T->cell[id].nchild = nc;
   for (int k = 0; k < nc; k++) build_rec(T, first + k);
 }
 
@@ -103,32 +82,29 @@ void tree_build(const double *Y, int64_t n, int m, tree_t *T) {
     if (y < ymin) ymin = y;
     if (y > ymax) ymax = y;
   }
-  T->x0 = xmin;
-  T->y0 = ymin;
-  T->side = (xmax - xmin > ymax - ymin) ? xmax - xmin : ymax - ymin;
-  if (T->side <= 0) T->side = 1.0;
+  double side = (xmax - xmin > ymax - ymin) ? xmax - xmin : ymax - ymin;
+  if (side <= 0) side = 1.0;
 
-  T->code = malloc(n * sizeof *T->code);           /* Morton sort */
+  /* Copy the points; splitting the cells rearranges this copy. */
   T->perm = malloc(n * sizeof *T->perm);
-  for (int64_t i = 0; i < n; i++) {
-    T->code[i] = morton(Y[2 * i], Y[2 * i + 1], T);
-    T->perm[i] = (int32_t)i;
-  }
-  radix_sort(T->code, T->perm, n);
   T->xy = malloc(2 * n * sizeof *T->xy);
-  for (int64_t s = 0; s < n; s++) {
-    T->xy[2 * s] = Y[2 * T->perm[s]];
-    T->xy[2 * s + 1] = Y[2 * T->perm[s] + 1];
+  for (int64_t i = 0; i < n; i++) {
+    T->perm[i] = (int32_t)i;
+    T->xy[2 * i] = Y[2 * i];
+    T->xy[2 * i + 1] = Y[2 * i + 1];
   }
 
   T->cap = 1024;                                   /* the cells */
-  T->node = malloc((size_t)T->cap * sizeof *T->node);
-  T->nnodes = 1;
-  node_t *root = &T->node[0];
+  T->cell = malloc((size_t)T->cap * sizeof *T->cell);
+  T->ncells = 1;
+  cell_t *root = &T->cell[0];
+  root->x0 = xmin;
+  root->y0 = ymin;
+  root->side = side;
+  root->diag2 = 2.0 * side * side;
   root->start = 0;
   root->count = (int32_t)n;
   root->depth = 0;
-  root->diag2 = 2.0 * T->side * T->side;
   root->nchild = 0;
   root->first = -1;
   build_rec(T, 0);
@@ -137,8 +113,8 @@ void tree_build(const double *Y, int64_t n, int m, tree_t *T) {
 /* ---- Step 3b: centers of mass, bottom-up ------------------------------ */
 
 void tree_com(tree_t *T) {
-  for (int32_t id = T->nnodes - 1; id >= 0; id--) {
-    node_t *c = &T->node[id];
+  for (int32_t id = T->ncells - 1; id >= 0; id--) {
+    cell_t *c = &T->cell[id];
     double sx = 0.0, sy = 0.0;
     if (c->nchild == 0) {
       for (int32_t s = c->start; s < c->start + c->count; s++) {
@@ -147,7 +123,7 @@ void tree_com(tree_t *T) {
       }
     } else {
       for (int k = 0; k < c->nchild; k++) {
-        const node_t *ch = &T->node[c->first + k];
+        const cell_t *ch = &T->cell[c->first + k];
         sx += ch->count * ch->cx;
         sy += ch->count * ch->cy;
       }
@@ -162,8 +138,9 @@ void tree_com(tree_t *T) {
 double bh_repulsion(const tree_t *T, double theta, double *Frep) {
   const double theta2 = theta * theta;
   double Z = 0.0;
-  /* Points in Morton order: consecutive points walk similar paths, so
-   * the cells they touch stay in cache. */
+  /* Points in tree order: the points of a cell are next to each other,
+   * so consecutive points walk similar paths and the cells they touch
+   * stay in cache. */
   for (int32_t s = 0; s < T->n; s++) {
     double fx, fy;
     Z += bh_point(T, s, theta2, &fx, &fy);
@@ -175,10 +152,9 @@ double bh_repulsion(const tree_t *T, double theta, double *Frep) {
 }
 
 void tree_free(tree_t *T) {
-  free(T->code);
   free(T->perm);
   free(T->xy);
-  free(T->node);
+  free(T->cell);
 }
 
 double direct_repulsion(const double *Y, int64_t n, double *Frep) {

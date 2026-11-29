@@ -108,55 +108,45 @@ static inline void attr_row(const graph_t *W, const double *Pval,
   F[2 * i + 1] = fy;
 }
 
-/* ---- Step 3: Morton codes --------------------------------------------- *
- * Interleave the bits of the quantized x and y: bit pairs from the top
- * of the code are the quadrant at depth 1, 2, ... Sorting by the code
- * puts the points of every quadtree cell in one contiguous range.
+/* ---- Step 3a: split one cell into its four quadrants ------------------ *
+ * The points of a cell are one unbroken range of T->xy:
+ * start .. start+count-1. Splitting rearranges that range, like the
+ * partition step of quicksort but around the middle of the cell: first
+ * bottom | top (by y), then each half left | right (by x). Afterwards the
+ * four quadrants lie one after another, in the order
+ *     0 bottom-left, 1 bottom-right, 2 top-left, 3 top-right,
+ * and quadrant q is lim[q] .. lim[q+1]-1. Each child is again one
+ * unbroken range, so a cell only needs `start` and `count`.
  */
-static inline uint64_t spread_bits(uint32_t v) {
-  uint64_t x = v;
-  x = (x | (x << 16)) & 0x0000FFFF0000FFFFULL;
-  x = (x | (x << 8))  & 0x00FF00FF00FF00FFULL;
-  x = (x | (x << 4))  & 0x0F0F0F0F0F0F0F0FULL;
-  x = (x | (x << 2))  & 0x3333333333333333ULL;
-  x = (x | (x << 1))  & 0x5555555555555555ULL;
-  return x;
+static inline void swap_points(tree_t *T, int32_t a, int32_t b) {
+  double x = T->xy[2 * a], y = T->xy[2 * a + 1];
+  T->xy[2 * a] = T->xy[2 * b];
+  T->xy[2 * a + 1] = T->xy[2 * b + 1];
+  T->xy[2 * b] = x;
+  T->xy[2 * b + 1] = y;
+  int32_t p = T->perm[a];
+  T->perm[a] = T->perm[b];
+  T->perm[b] = p;
 }
 
-static inline uint32_t quantize(double v, double v0, double side) {
-  double t = (v - v0) / side * 4294967296.0;      /* 2^32 */
-  if (t < 0) t = 0;
-  if (t > 4294967295.0) t = 4294967295.0;
-  return (uint32_t)t;
-}
-
-static inline uint64_t morton(double x, double y, const tree_t *T) {
-  return spread_bits(quantize(x, T->x0, T->side)) |
-         (spread_bits(quantize(y, T->y0, T->side)) << 1);
-}
-
-/* Quadrant (0..3) of a code at the level below a cell of depth `depth`. */
-static inline int quadrant(uint64_t code, int depth) {
-  return (int)((code >> (62 - 2 * depth)) & 3);
-}
-
-/* Split a cell: find the ranges of its four quadrants in the sorted
- * order (they are contiguous and in order 0..3). lim[q]..lim[q+1]-1 is
- * the range of quadrant q. */
-static inline void split_ranges(const tree_t *T, const node_t *c,
-                                int32_t lim[5]) {
-  int32_t s = c->start, e = c->start + c->count;
-  lim[0] = s;
-  lim[4] = e;
-  for (int q = 1; q < 4; q++) {      /* first point with quadrant >= q */
-    int32_t lo = lim[q - 1], hi = e;
-    while (lo < hi) {
-      int32_t mid = lo + (hi - lo) / 2;
-      if (quadrant(T->code[mid], c->depth) < q) lo = mid + 1;
-      else hi = mid;
-    }
-    lim[q] = lo;
+/* Move the points of lo .. hi-1 whose coordinate `dim` (0 = x, 1 = y) is
+ * below `mid` to the front. Returns the position of the first other one. */
+static inline int32_t partition_points(tree_t *T, int32_t lo, int32_t hi,
+                                       int dim, double mid) {
+  while (lo < hi) {
+    if (T->xy[2 * lo + dim] < mid) lo++;     /* already on the low side */
+    else swap_points(T, lo, --hi);           /* send it to the back     */
   }
+  return lo;
+}
+
+static inline void split_cell(tree_t *T, const cell_t *c, int32_t lim[5]) {
+  const double mx = c->x0 + c->side / 2, my = c->y0 + c->side / 2;
+  lim[0] = c->start;
+  lim[4] = c->start + c->count;
+  lim[2] = partition_points(T, lim[0], lim[4], 1, my);  /* bottom | top  */
+  lim[1] = partition_points(T, lim[0], lim[2], 0, mx);  /* bottom: L | R */
+  lim[3] = partition_points(T, lim[2], lim[4], 0, mx);  /* top:    L | R */
 }
 
 /* ---- Step 3c: the Barnes-Hut walk for one point ----------------------- *
@@ -177,7 +167,7 @@ static inline double bh_point(const tree_t *T, int32_t s, double theta2,
   int sp = 0;
   stack[sp++] = 0;
   while (sp > 0) {
-    const node_t *c = &T->node[stack[--sp]];
+    const cell_t *c = &T->cell[stack[--sp]];
     double dx = xi - c->cx, dy = yi - c->cy;
     double d2 = dx * dx + dy * dy;
     if (c->diag2 < theta2 * d2) {                 /* far: one body */

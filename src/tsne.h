@@ -14,28 +14,27 @@
 
 /* ---- quadtree -------------------------------------------------------- */
 
-#define TREE_MAXDEPTH 32        /* 32 bits per coordinate in the Morton code */
+#define TREE_MAXDEPTH 32   /* stop splitting here (e.g. many equal points) */
 
 typedef struct {
   double  cx, cy;   /* center of mass of the points in the cell          */
-  double  diag2;    /* (length of the cell's diagonal)^2                 */
+  double  x0, y0;   /* lower-left corner of the cell's square            */
+  double  side;     /* side of the cell's square                         */
+  double  diag2;    /* (length of the cell's diagonal)^2 = 2 side^2      */
   int32_t start;    /* first point of the cell in the sorted order       */
   int32_t count;    /* N_cell: number of points in the cell              */
   int32_t first;    /* index of the first child; children are contiguous */
   int16_t nchild;   /* number of nonempty children; 0 means leaf         */
   int16_t depth;    /* root is depth 0                                   */
-} node_t;
+} cell_t;
 
 typedef struct {
   int64_t   n;
   int       m;          /* leaf capacity: split cells with more points     */
-  double    x0, y0;     /* lower-left corner of the root square            */
-  double    side;       /* side of the root square                         */
-  uint64_t *code;       /* Morton code of each point, in sorted order      */
   int32_t  *perm;       /* perm[s] = original index of sorted point s      */
   double   *xy;         /* sorted coordinates: point s is xy[2s], xy[2s+1] */
-  node_t   *node;
-  int32_t   nnodes, cap;
+  cell_t   *cell;       /* cell 0 is the root                              */
+  int32_t   ncells, cap;
 } tree_t;
 
 /* ---- kernels (one implementation per programming model) -------------- */
@@ -50,7 +49,7 @@ void compute_P(const graph_t *W, double u, double *beta, double *Pval);
 void attraction(const graph_t *W, const double *Pval, const double *Y,
                 double *Fattr);
 
-/* Step 3a: sort the points by Morton code and build the adaptive tree. */
+/* Step 3a: build the adaptive tree by splitting cells into quadrants. */
 void tree_build(const double *Y, int64_t n, int m, tree_t *T);
 /* Step 3b: counts are set by tree_build; this fills the centers of mass. */
 void tree_com(tree_t *T);
