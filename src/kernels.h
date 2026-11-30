@@ -39,20 +39,22 @@ static inline double row_conditional(const graph_t *W, int64_t i, double u,
     return 0.0;     // exit early if uniform row
   }
   
-  for (int64_t k = a; k < b; k++) r[k - a] = log(W->val[k] / wmax);
+  for (int64_t k = a; k < b; k++)   r[k - a] = log(W->val[k] / wmax);
   const double target = log(u);                  /* here u < d */
   double beta = 1.0, lo = 0.0, hi = INFINITY, S = 1.0;
   for (int it = 0; it < BISECT_MAXIT; it++) {
     double E = 0.0;
     S = 0.0;
-    for (int64_t k = 0; k < d; k++) {
-      double e = exp(beta * r[k]);
-      S += e;
-      E += e * r[k];
+    for (int64_t k = 0; k < d; k++) {   //clever math avoid pow and log
+      double e = exp(beta * r[k]);      // e_j = (w_j / wmax)^beta
+      S += e;                           // total sum of e_j
+      E += e * r[k];                    // sum of e_j * r_j
     }
-    double H = log(S) - beta * E / S;
-    double diff = H - target;
+    double H = log(S) - beta * E / S;   // compute entropy H = Σ(p log p) = log S - beta * E/S 
+    double diff = H - target;           //
+    
     if (fabs(diff) < BISECT_TOL) break;
+    
     if (diff > 0) {               /* too flat: sharpen, larger beta */
       lo = beta;
       beta = isinf(hi) ? 2.0 * beta : 0.5 * (beta + hi);
@@ -67,41 +69,40 @@ static inline double row_conditional(const graph_t *W, int64_t i, double u,
   return beta;
 }
 
-/* Position of row `i` in column `j` (binary search: rows are sorted).
- * W is symmetric, so if j is in column i then i is in column j. */
+// Use for symmetrization 
+// binary search of node i in column j of W 
 static inline int64_t find_entry(const graph_t *W, int64_t j, int64_t i) {
   int64_t lo = W->colptr[j], hi = W->colptr[j + 1] - 1;
-  while (lo <= hi) {
+  while (lo <= hi) {        //binary search for the row index i in column j
     int64_t mid = lo + (hi - lo) / 2;
     if (W->row[mid] < i) lo = mid + 1;
     else if (W->row[mid] > i) hi = mid - 1;
     else return mid;
   }
-  return -1;
+  return -1;      // does not happen (not finding the i W is symmetric)
 }
 
-/* p_ij = (p_{j|i} + p_{i|j}) / 2n for all entries of column i. */
-static inline void symmetrize_col(const graph_t *W, int64_t i,
+// symmetrize column , for one node symmetrize its probability for neighbors 
+
+static inline void symmetrize_col(const graph_t *W, int64_t i,    // i = node
                                   const double *cond, double *Pval) {
-  const double s = 1.0 / (2.0 * (double)W->n);
-  for (int64_t k = W->colptr[i]; k < W->colptr[i + 1]; k++) {
-    int64_t kt = find_entry(W, W->row[k], i);
-    Pval[k] = (cond[k] + cond[kt]) * s;
+  const double s = 1.0 / (2.0 * (double)W->n);  // division here faster (than in the loop)
+  for (int64_t k = W->colptr[i]; k < W->colptr[i + 1]; k++) { // loop over neighbors of i
+    int64_t kt = find_entry(W, W->row[k], i);   // row[k] = j neighbor of i , so we look for the position of i in column j (row[k])
+    Pval[k] = (cond[k] + cond[kt]) * s;         // p_ij = (p_{j|i} + p_{i|j}) / 2n
   }
 }
 
-/* ---- Step 2: one row of the sparse x dense product -------------------- *
- * Fattr_i = sum_j A_ij (y_i - y_j), with A_ij = p_ij / (1 + d_ij^2)
- * computed on the fly. This is row i of (D - A) Y^T.
- */
+// compute force for node i in each respective direction for all its neighbors
+
 static inline void attr_row(const graph_t *W, const double *Pval,
                             const double *Y, int64_t i, double *F) {
-  const double xi = Y[2 * i], yi = Y[2 * i + 1];
-  double fx = 0.0, fy = 0.0;
+  const double xi = Y[2 * i], yi = Y[2 * i + 1];  // x and y points in 2d plane 
+  double fx = 0.0, fy = 0.0;                      // forces in x and y direction
   for (int64_t k = W->colptr[i]; k < W->colptr[i + 1]; k++) {
     int64_t j = W->row[k];
-    double dx = xi - Y[2 * j], dy = yi - Y[2 * j + 1];
-    double a = Pval[k] / (1.0 + dx * dx + dy * dy);
+    double dx = xi - Y[2 * j], dy = yi - Y[2 * j + 1];    // disance between points
+    double a = Pval[k] / (1.0 + dx * dx + dy * dy);       // A_ij = p_ij / (1 + d_ij^2)
     fx += a * dx;
     fy += a * dy;
   }
@@ -110,14 +111,7 @@ static inline void attr_row(const graph_t *W, const double *Pval,
 }
 
 /* ---- Step 3a: split one cell into its four quadrants ------------------ *
- * The points of a cell are one unbroken range of T->xy:
- * start .. start+count-1. Splitting rearranges that range, like the
- * partition step of quicksort but around the middle of the cell: first
- * bottom | top (by y), then each half left | right (by x). Afterwards the
- * four quadrants lie one after another, in the order
- *     0 bottom-left, 1 bottom-right, 2 top-left, 3 top-right,
- * and quadrant q is lim[q] .. lim[q+1]-1. Each child is again one
- * unbroken range, so a cell only needs `start` and `count`.
+ change the x ,y and label to rearrange the ponts in a cell into four quandrants
  */
 static inline void swap_points(tree_t *T, int32_t a, int32_t b) {
   double x = T->xy[2 * a], y = T->xy[2 * a + 1];
@@ -135,8 +129,9 @@ static inline void swap_points(tree_t *T, int32_t a, int32_t b) {
 static inline int32_t partition_points(tree_t *T, int32_t lo, int32_t hi,
                                        int dim, double mid) {
   while (lo < hi) {
-    if (T->xy[2 * lo + dim] < mid) lo++;     /* already on the low side */
-    else swap_points(T, lo, --hi);           /* send it to the back     */
+    if (T->xy[2 * lo + dim] < mid) lo++;     // already on the low side ,we check the next one
+    else swap_points(T, lo, --hi);           // the tree is not sorted as we want , so we make the node in lo become 
+                                              //the last unchecked node in --hi and node in --hi become the new lo 
   }
   return lo;
 }
@@ -169,8 +164,8 @@ static inline double bh_point(const tree_t *T, int32_t s, double theta2,
   stack[sp++] = 0;
   while (sp > 0) {
     const cell_t *c = &T->cell[stack[--sp]];
-    double dx = xi - c->cx, dy = yi - c->cy;
-    double d2 = dx * dx + dy * dy;
+    double dx = xi - c->cx, dy = yi - c->cy;      // distance from point to center of mass of cell
+    double d2 = dx * dx + dy * dy;                // squared above distance
     if (c->diag2 < theta2 * d2) {                 /* far: one body */
       double q = 1.0 / (1.0 + d2), nq = c->count * q;
       z += nq;
@@ -178,14 +173,14 @@ static inline double bh_point(const tree_t *T, int32_t s, double theta2,
       fy += nq * q * dy;
     } else if (c->nchild == 0) {                  /* near leaf: direct */
       for (int32_t t = c->start; t < c->start + c->count; t++) {
-        if (t == s) continue;
-        double ex = xi - T->xy[2 * t], ey = yi - T->xy[2 * t + 1];
+        if (t == s) continue;   // skip self-interaction
+        double ex = xi - T->xy[2 * t], ey = yi - T->xy[2 * t + 1];  // find f for each poin in leaf cell
         double q = 1.0 / (1.0 + ex * ex + ey * ey);
         z += q;
         fx += q * q * ex;
         fy += q * q * ey;
       }
-    } else {                                      /* near cell: open */
+    } else {                                      /* near cell: open  */
       for (int k = 0; k < c->nchild; k++) stack[sp++] = c->first + k;
     }
   }
@@ -194,7 +189,7 @@ static inline double bh_point(const tree_t *T, int32_t s, double theta2,
   return z;
 }
 
-/* Exact sum for point i over all j != i (unnormalized). */
+/* Exact sum for point i over all j != i (unnormalized). NO BARNES HUT . PURE COMPUTE*/
 static inline double direct_point(const double *Y, int64_t n, int64_t i,
                                   double *fx_out, double *fy_out) {
   const double xi = Y[2 * i], yi = Y[2 * i + 1];

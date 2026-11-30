@@ -3,7 +3,7 @@
  * Every parallel region uses num_threads(nthreads), set by -p. */
 #include <stdio.h>
 #include <stdlib.h>
-#include <omp.h>
+#include <omp.h>    // OpenMP header file
 #include "kernels.h"
 
 int nthreads = 1;
@@ -20,9 +20,11 @@ const char *impl_name = "omp";
 void compute_P(const graph_t *W, double u, double *beta, double *Pval) {
   int64_t dmax = 0;
 #pragma omp parallel for num_threads(nthreads) reduction(max : dmax)
-  for (int64_t i = 0; i < W->n; i++)
+  for (int64_t i = 0; i < W->n; i++){
     if (W->colptr[i + 1] - W->colptr[i] > dmax)
       dmax = W->colptr[i + 1] - W->colptr[i];
+    //printf("i=%ld thread=%d\n", i, omp_get_thread_num());
+    }
   double *cond = malloc(W->nnz * sizeof *cond);
 #pragma omp parallel num_threads(nthreads)
   {

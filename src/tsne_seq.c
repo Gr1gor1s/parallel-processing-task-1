@@ -10,11 +10,12 @@ const char *impl_name = "seq";
 
 void compute_P(const graph_t *W, double u, double *beta, double *Pval) {
   int64_t dmax = 0;
-  for (int64_t i = 0; i < W->n; i++)
+  for (int64_t i = 0; i < W->n; i++)          // find the maximum degree of the graph
     if (W->colptr[i + 1] - W->colptr[i] > dmax)
       dmax = W->colptr[i + 1] - W->colptr[i];
+  
   double *cond = malloc(W->nnz * sizeof *cond);
-  double *r = malloc((dmax + 1) * sizeof *r);
+  double *r = malloc((dmax + 1) * sizeof *r);   // temporary storage for log(w_j / wmax) for each row
   for (int64_t i = 0; i < W->n; i++)            /* bisection per node */
     beta[i] = row_conditional(W, i, u, cond, r);
   for (int64_t i = 0; i < W->n; i++)            /* symmetrize */
@@ -33,7 +34,7 @@ void attraction(const graph_t *W, const double *Pval, const double *Y,
 /* ---- Step 3a: tree construction --------------------------------------- */
 
 static void reserve_cells(tree_t *T, int32_t extra) {
-  if (T->ncells + extra <= T->cap) return;
+  if (T->ncells + extra <= T->cap) return;            // double the capacity when not enough
   while (T->ncells + extra > T->cap) T->cap *= 2;
   T->cell = realloc(T->cell, (size_t)T->cap * sizeof *T->cell);
 }
@@ -44,10 +45,10 @@ static void reserve_cells(tree_t *T, int32_t extra) {
 static void build_rec(tree_t *T, int32_t id) {
   cell_t c = T->cell[id];            /* a copy: reserve_cells may move T->cell */
   if (c.count <= T->m || c.depth >= TREE_MAXDEPTH) return;   /* leaf */
-  int32_t lim[5];
+  int32_t lim[5];     // rearrange cells points to SW | SE | NW | NE quadrants, and store the limits in lim[0..4]
   split_cell(T, &c, lim);
   int nc = 0;
-  for (int q = 0; q < 4; q++) nc += lim[q + 1] > lim[q];
+  for (int q = 0; q < 4; q++) nc += lim[q + 1] > lim[q]; // count nonempty quadrants
   reserve_cells(T, nc);
   int32_t first = T->ncells;
   T->ncells += nc;
@@ -55,7 +56,7 @@ static void build_rec(tree_t *T, int32_t id) {
   for (int q = 0, k = 0; q < 4; q++) {
     if (lim[q + 1] == lim[q]) continue;   /* empty quadrant: no cell */
     cell_t *ch = &T->cell[first + k++];
-    ch->x0 = c.x0 + (q & 1) * half;       /* q = 1, 3: right half */
+    ch->x0 = c.x0 + (q & 1) * half;       /* q = 1, 3: right half ,, CELL STARTS AT BOTTOM LEFT */
     ch->y0 = c.y0 + (q >> 1) * half;      /* q = 2, 3: top half   */
     ch->side = half;
     ch->diag2 = c.diag2 / 4.0;            /* half the side each level */
@@ -68,16 +69,17 @@ static void build_rec(tree_t *T, int32_t id) {
   }
   T->cell[id].first = first;
   T->cell[id].nchild = nc;
-  for (int k = 0; k < nc; k++) build_rec(T, first + k);
+  for (int k = 0; k < nc; k++) build_rec(T, first + k); // depth first recursion to build the tree
+  // finish that child entire subtree before moving to the next child
 }
 
 void tree_build(const double *Y, int64_t n, int m, tree_t *T) {
-  T->n = n;
-  T->m = m;
+  T->n = n;// num of points
+  T->m = m;//leaf capacity
   double xmin = Y[0], xmax = Y[0], ymin = Y[1], ymax = Y[1];
   for (int64_t i = 0; i < n; i++) {               /* bounding square */
     double x = Y[2 * i], y = Y[2 * i + 1];
-    if (x < xmin) xmin = x;
+    if (x < xmin) xmin = x;   //find smallest and largest x and y coordinates to find the bounding square
     if (x > xmax) xmax = x;
     if (y < ymin) ymin = y;
     if (y > ymax) ymax = y;
@@ -115,21 +117,21 @@ void tree_build(const double *Y, int64_t n, int m, tree_t *T) {
 void tree_com(tree_t *T) {
   for (int32_t id = T->ncells - 1; id >= 0; id--) {
     cell_t *c = &T->cell[id];
-    double sx = 0.0, sy = 0.0;
-    if (c->nchild == 0) {
+    double sx = 0.0, sy = 0.0;// sum of x and y coordinates of all points in the cell
+    if (c->nchild == 0) { // leaf: sum the points in the cell
       for (int32_t s = c->start; s < c->start + c->count; s++) {
         sx += T->xy[2 * s];
         sy += T->xy[2 * s + 1];
       }
-    } else {
+    } else {  // non-leaf: sum the centers of mass of the children, weighted by their counts
       for (int k = 0; k < c->nchild; k++) {
         const cell_t *ch = &T->cell[c->first + k];
-        sx += ch->count * ch->cx;
-        sy += ch->count * ch->cy;
+        sx += ch->count * ch->cx;   // center of mass of child cell weighted by its count of points
+        sy += ch->count * ch->cy;   //same for y coordinate
       }
     }
-    c->cx = sx / c->count;
-    c->cy = sy / c->count;
+    c->cx = sx / c->count;  // center of mass x coordinate of the cell
+    c->cy = sy / c->count;  // center of mass y coordinate of the cell
   }
 }
 
