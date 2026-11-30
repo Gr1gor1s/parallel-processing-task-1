@@ -2,12 +2,15 @@
 title: "t-SNE gradient with Barnes–Hut"
 subtitle: "PDS 2026, Homework 1"
 author: "Grigorios Daios, AEM 10334"
-geometry: margin=1.4cm
+geometry: margin=1.2cm
 documentclass: extarticle
 fontsize: 14pt
 header-includes:
   - \usepackage{float}
   - \floatplacement{figure}{H}
+  - \usepackage{titlesec}
+  - \titlespacing*{\section}{0pt}{10pt}{4pt}
+  - \setlength{\abovecaptionskip}{2pt}
 ---
 
 Code and data: <https://github.com/Gr1gor1s/parallel-processing-task-1>
@@ -45,10 +48,23 @@ two threads write the same thing.
 
 - **Loops** (bisection, symmetrize, attraction, walk): chunks of 256; a
   thread that finishes early takes the next (degrees go from 1 to 3,299).
+  OpenMP and Pthreads hand out chunks from one shared counter; in Cilk an
+  idle worker *steals* half of a busy worker's remaining range.
 - **Sums** ($Z$, max, min): each thread its own copy, added at the end.
 - **Waiting:** symmetrize starts only after every bisection is done.
-- **Tree:** the 4 quadrants are built by different threads; only the shared
-  cell list needs a lock.
+
+**Building the tree in parallel.** After a cell is split, its 4 quadrants
+are separate ranges of the point array, so different threads can split
+them at the same time with no lock. Only adding the new cells to the
+shared cell list is locked (the list can grow and move in memory). Cells
+under 4,096 points are built by the same thread: a new task would cost
+more than it saves. Pthreads has no tasks, so the main thread splits the
+top 3 levels and the threads then take whole subtrees from that list.
+
+**Walking it in parallel.** Every point walks the tree on its own and the
+tree is only read, so no locks. Each point writes only its own $F^{rep}$
+entry; $Z$ is a sum, so each thread keeps its own. Chunks of neighboring
+points visit the same cells, which stay in cache.
 
 | | OpenMP | OpenCilk | Pthreads |
 |---|---|---|---|
@@ -58,18 +74,15 @@ two threads write the same thing.
 | tree | `omp task` | `cilk_spawn` | threads take subtrees |
 | lock | `critical` | mutex | mutex |
 
-OpenMP: least code. OpenCilk: nicest for the tree. Pthreads: everything by
-hand.
-
 # 3. Results
-
-![Speedup over sequential.](../results/fig_speedup.png){width=85%}
 
 | Graph | seq | omp 16 | cilk 16 | pthreads 16 |
 |---|---|---|---|---|
 | k49 (38 K) | 0.165 s | 7.5× | 7.1× | 6.0× |
 | Amazon (335 K) | 0.964 s | 7.0× | 7.5× | 6.5× |
 | DBLP (540 K) | 2.552 s | 5.8× | 6.3× | 5.7× |
+
+![Speedup over sequential.](../results/fig_speedup.png){width=85%}
 
 ![Each phase vs threads, DBLP.](../results/fig_phases_dblp.png){width=100%}
 
@@ -79,7 +92,8 @@ hand.
 - **P 6.4× (k49), 4.5× (others):** k49 is weighted, so mostly bisection
   (math); unweighted graphs only symmetrize (memory jumps).
 - **Attraction 3.5–4.5×:** limited by memory.
-- **Build 1.1–1.8×:** threads wait for the lock.
+- **Build 1.1–1.8×:** the first split goes over all $n$ points with one
+  thread, and later threads wait for the lock.
 - **16 threads:** little gain, only 8 real cores.
 - **Cilk faster at 1 thread:** clang vs gcc, not Cilk itself.
 
@@ -109,10 +123,9 @@ To see what a race does, I removed `reduction(+:Z)` from the OpenMP walk,
 so all threads add to one shared $Z$. With 1 thread nothing changes. With
 8 threads $Z$ comes out 1–3% too small (73.0–73.2 M instead of 73.75 M)
 and **different on every run**: additions are lost when two threads update
-$Z$ at once. The trap is that the error stays near the README's $10^{-2}$
-tolerance, so it can pass a quick check. It shows when comparing with the
-sequential $Z$ (identical in every correct version) and running twice.
-Fix: `reduction(+:Z)`.
+$Z$ at once. The error is near the README's $10^{-2}$ tolerance, so it can
+pass a quick check; comparing with the sequential $Z$ and running twice
+catches it. Fix: `reduction(+:Z)`.
 
 # 6. How to run
 
@@ -133,3 +146,8 @@ I used Claude heavily to understand the math and how it all connects. It
 built a rough first version of the code, which I studied, commented and
 changed, and made most supporting scripts (benchmarks, plots, build). It
 helped me see how and where the parallelization works.
+
+**References.** Homework 1 description (course README). L. van der
+Maaten, Accelerating t-SNE using tree-based algorithms, JMLR 15, 2014.
+J. Barnes, P. Hut, A hierarchical $O(N\log N)$ force-calculation
+algorithm, Nature 324, 1986.
