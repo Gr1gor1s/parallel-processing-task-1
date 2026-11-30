@@ -5,6 +5,7 @@ import csv
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+plt.rcParams.update({"font.size": 15, "lines.linewidth": 2.2, "lines.markersize": 8})
 
 rows = list(csv.DictReader(open("results/timings.csv")))
 for r in rows:
@@ -78,7 +79,7 @@ for ax, impl in zip(axes, IMPLS):
     ax.set_title(f"{impl}, coPapersDBLP")
     ax.set_xlabel("threads p")
 axes[0].set_ylabel("time [s]")
-axes[0].legend(fontsize=8)
+axes[0].legend(fontsize=11)
 fig.tight_layout()
 fig.savefig("results/fig_phases_dblp.png", dpi=150)
 
@@ -94,7 +95,7 @@ ax.set_xticks(range(len(PHASES)))
 ax.set_xticklabels([name for _, name in PHASES])
 ax.axhline(8, color="gray", ls=":")
 ax.set_ylabel("speedup at p = 8 (omp)")
-ax.legend(fontsize=8)
+ax.legend(fontsize=11)
 fig.tight_layout()
 fig.savefig("results/fig_phase_speedup_p8.png", dpi=150)
 
