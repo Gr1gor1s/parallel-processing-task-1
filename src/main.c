@@ -161,17 +161,24 @@ int main(int argc, char **argv) {
     eFD = rel_err(FrepD, R.Frep, 2 * n, NULL);
     eZD = fabs(ZD - R.Z) / R.Z;
     eDB = rel_err(Frep, FrepD, 2 * n, NULL);     /* BH vs exact */
-    printf("  direct O(n^2): %.4f s, Frep rel err vs ref %.3e, Z rel err "
-           "%.3e; BH vs direct %.3e; BH speedup %.1fx\n",
-           tD, eFD, eZD, eDB, tD / (tB + tC + tW));
+    /* both repulsions side by side, each against the reference */
+    printf("  repulsion        time [s]   Frep err vs ref   Z                 "
+           "Z err vs ref\n");
+    printf("  Barnes-Hut       %8.4f   %.3e         %-16.10g  %.3e\n",
+           tB + tC + tW, eF, Z, eZ);
+    printf("  direct O(n^2)    %8.4f   %.3e         %-16.10g  %.3e\n",
+           tD, eFD, ZD, eZD);
+    printf("  Barnes-Hut vs direct: Frep err %.3e, speedup %.1fx\n",
+           eDB, tD / (tB + tC + tW));
     free(FrepD);
   }
 
-  /* one machine-readable line for the benchmark script */
+  /* one machine-readable line for the benchmark script; the last two
+   * columns are the direct sum's errors (0 without -d) */
   printf("CSV,%s,%s,%lld,%lld,%d,%d,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,"
-         "%.3e,%.3e,%.3e,%.3e\n",
+         "%.3e,%.3e,%.3e,%.3e,%.3e,%.3e\n",
          impl_name, gname, (long long)n, (long long)W.nnz, nthreads, m, tP,
-         tA, tB, tC, tW, tG, tD, eb, eA, eF, eZ);
+         tA, tB, tC, tW, tG, tD, eb, eA, eF, eZ, eFD, eZD);
 
   if (strcmp(outdir, "-") != 0) {
     char path[4096];
