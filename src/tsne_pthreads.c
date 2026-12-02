@@ -8,11 +8,11 @@
  *   - sums and max/min: each thread writes its own slot of an array, the
  *     main thread combines the slots after the join (= reduction)
  *   - a mutex around the shared cell array of the tree (= critical)
+ *   - a mutex around the shared counter that grab() reads and moves on
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <pthread.h>
-#include <stdatomic.h>
 #include "kernels.h"
 
 int nthreads = 1;
@@ -37,8 +37,10 @@ typedef struct {
   int64_t dmax_part[MAXT];
   double z_part[MAXT];
   double xmin_part[MAXT], xmax_part[MAXT], ymin_part[MAXT], ymax_part[MAXT];
-  /* the first item nobody has taken yet */
-  _Atomic int64_t next;
+  /* the first item nobody has taken yet, read and moved only while
+   * holding next_lock */
+  int64_t next;
+  pthread_mutex_t next_lock;
 } job_t;
 
 typedef struct {
@@ -51,21 +53,26 @@ static void run_threads(void *(*fn)(void *), job_t *job) {
   pthread_t th[MAXT];
   targ_t arg[MAXT];
   int p = nthreads < MAXT ? nthreads : MAXT;
-  atomic_store(&job->next, 0);
+  job->next = 0;
+  pthread_mutex_init(&job->next_lock, NULL);
   for (int t = 0; t < p; t++) {
     arg[t].job = job;
     arg[t].id = t;
     pthread_create(&th[t], NULL, fn, &arg[t]);
   }
   for (int t = 0; t < p; t++) pthread_join(th[t], NULL);
+  pthread_mutex_destroy(&job->next_lock);
 }
 
 /* Take the next `chunk` items out of 0..n-1. Returns 0 when none are left.
- * atomic_fetch_add reads and increases the counter in one step, so two
+ * The counter is read and increased while holding the lock, so two
  * threads can never get the same items. */
 static int grab(job_t *job, int64_t n, int64_t chunk, int64_t *lo,
                 int64_t *hi) {
-  int64_t start = atomic_fetch_add(&job->next, chunk);
+  pthread_mutex_lock(&job->next_lock);
+  int64_t start = job->next;
+  job->next += chunk;
+  pthread_mutex_unlock(&job->next_lock);
   if (start >= n) return 0;
   *lo = start;
   *hi = start + chunk < n ? start + chunk : n;
