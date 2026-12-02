@@ -1,14 +1,11 @@
-date: Mon Nov 30 09:28:21 PM EET 2026
-CPU(s):                                  16
-Model name:                              AMD Ryzen 7 5700U with Radeon Graphics
+date: Wed Dec  2 12:24:31 EET 2026
+CPU(s):                                  32
+Model name:                              AMD Ryzen Threadripper 1950X 16-Core Processor
 Thread(s) per core:                      2
-Core(s) per socket:                      8
-CPU(s) scaling MHz:                      63%
-CPU max MHz:                             4373.8579
-CPU min MHz:                             411.6580
+Core(s) per socket:                      16
                total        used        free      shared  buff/cache   available
-Mem:            14Gi       8.0Gi       1.3Gi        82Mi       5.1Gi       6.9Gi
-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+Mem:            15Gi       1.2Gi        12Gi       4.2Mi       1.6Gi        14Gi
+gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
 clang version 19.1.7 (https://github.com/OpenCilk/opencilk-project cd8ccfc1fd8293654dde7bf26657f08f89c7e54b)
 flags: CFLAGS  ?= -O3 -march=native -Wall -Wextra -std=c11
-power profile: Current active profile: throughput-performance
+power profile: 

@@ -8,7 +8,7 @@ make -s || exit 1
 
 OUT=results/timings.csv
 REPS=5
-THREADS="1 2 4 8 16"
+THREADS="1 2 4 8 16 32"
 GRAPHS="k49_norm_10NN com-Amazon coPapersDBLP"
 
 echo "impl,graph,n,nnz,p,m,t_P,t_attr,t_build,t_com,t_walk,t_grad,t_direct,err_beta,err_Fattr,err_Frep,err_Z,err_Frep_direct,err_Z_direct" > $OUT

@@ -1,0 +1,14 @@
+date: Mon Nov 30 09:28:21 PM EET 2026
+CPU(s):                                  16
+Model name:                              AMD Ryzen 7 5700U with Radeon Graphics
+Thread(s) per core:                      2
+Core(s) per socket:                      8
+CPU(s) scaling MHz:                      63%
+CPU max MHz:                             4373.8579
+CPU min MHz:                             411.6580
+               total        used        free      shared  buff/cache   available
+Mem:            14Gi       8.0Gi       1.3Gi        82Mi       5.1Gi       6.9Gi
+gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+clang version 19.1.7 (https://github.com/OpenCilk/opencilk-project cd8ccfc1fd8293654dde7bf26657f08f89c7e54b)
+flags: CFLAGS  ?= -O3 -march=native -Wall -Wextra -std=c11
+power profile: Current active profile: throughput-performance
